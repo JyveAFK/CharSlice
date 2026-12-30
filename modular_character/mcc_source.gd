@@ -17,6 +17,10 @@ var tri_surf: PackedInt32Array = PackedInt32Array()
 var materials: Array[Material] = []
 var has_uv2: bool = false
 var has_col: bool = false
+var dressed: bool = false          ## its materials are the ones it will be saved with
+var bare: bool = false             ## no texture was found for its atlas
+var material_names: PackedStringArray = PackedStringArray()  ## the atlas first, then the others
+var colour_rings: Dictionary = {}  ## cut key -> rings, filled in by MCCColours
 
 
 ## Loads the file and returns an instanced scene, or null.

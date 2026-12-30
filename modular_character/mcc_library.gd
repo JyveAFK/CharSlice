@@ -8,15 +8,20 @@ extends Resource
 @export var bone_rests: Array[Transform3D] = []
 @export var skeleton_xform: Transform3D = Transform3D.IDENTITY
 @export var skin: Skin
-## Character name -> {source, combine, mesh, texture, parts: {slot: path of the mesh}}
+## Character name -> {source, combine, mesh, texture, extra, materials, parts: {slot: path of the mesh}}.
+## `texture` is the image or material chosen for the atlas; `extra` holds the same for
+## its other materials, by name. `materials` lists all their names, the atlas first.
 @export var characters: Dictionary = {}
 @export var offsets: Dictionary = {}
 @export var split_feet: bool = false
 @export var follow_loops: bool = true
+@export var follow_colours: bool = true
+@export var levels: Dictionary = {}
 @export var rim_match: float = 0.02
 @export var seams: Dictionary = {}
 
 var _rig: MCCRig
+var _stored: Dictionary = {}  ## image file and its date -> texture made from it
 
 
 func rig() -> MCCRig:
@@ -77,6 +82,7 @@ func make_slicer() -> MCCSlicer:
 	slicer.split_feet = split_feet
 	slicer.offsets.merge(offsets, true)
 	slicer.seams = seams
+	slicer.levels = levels
 	slicer.rim_match = rim_match
 	return slicer
 
@@ -89,7 +95,9 @@ func learn_seams(sources: Array) -> bool:
 	if rig() == null:
 		set_rig(sources[0].rig)
 	var before: int = _seam_key()
+	levels = {}
 	seams = MCCSeams.learn(make_slicer(), sources) if follow_loops else {}
+	levels = MCCColours.learn(make_slicer(), sources) if follow_colours else {}
 	return before != _seam_key()
 
 
@@ -97,6 +105,8 @@ func _seam_key() -> int:
 	var all: Array = []
 	for k: String in seams:
 		all.append([k, seams[k].points])
+	for k: String in levels:
+		all.append([k, levels[k].shift])
 	return hash(all)
 
 
@@ -104,24 +114,68 @@ func _seam_key() -> int:
 func seam_report() -> String:
 	var got: Dictionary = {}
 	var flat: Dictionary = {}
+	var worn: PackedStringArray = PackedStringArray()
+	for joint: String in levels:
+		worn.append("%s %d of %d" % [joint, levels[joint].shared, levels[joint].of])
 	for c: MCCSlicer.Cut in make_slicer().cuts():
+		if levels.has(c.name):
+			continue
 		if seams.has(c.key):
 			var s: Dictionary = seams[c.key]
 			got[c.name] = "%s %d of %d" % [c.name, s.shared, s.of]
 		else:
 			flat[c.name] = true
 	var out: String = ""
+	if not worn.is_empty():
+		out = "Clothing edges followed: %s. " % ", ".join(worn)
 	if not got.is_empty():
-		out = "Loops followed: %s. " % ", ".join(got.values())
+		out += "Loops followed: %s. " % ", ".join(got.values())
 	if not flat.is_empty():
 		out += "Flat cut: %s." % ", ".join(flat.keys())
 	return out
 
 
+## Gives a character the materials it will be saved with. Do this before learn_seams(),
+## which reads their colours.
+func dress(src: MCCSource, source_path: String) -> void:
+	if src.dressed:
+		return
+	src.dressed = true
+	var old: Dictionary = entry_for(src.name, source_path)
+	var extra: Dictionary = old.get("extra", {})
+	var main: int = _main_material(src)
+	var main_was: Material = src.materials[main]
+	var names: PackedStringArray = PackedStringArray()
+	var atlas: String = ""
+	for i: int in src.materials.size():
+		var m: Material = src.materials[i]
+		var label: String = m.resource_name if m != null and m.resource_name != "" else "Material %d" % (i + 1)
+		var is_main: bool = i == main or _same_atlas(m, main_was)
+		if i == main:
+			atlas = label
+		elif not is_main and not names.has(label):
+			names.append(label)
+		var choice: String = old.get("texture", "") if is_main else extra.get(label, "")
+		src.materials[i] = _store_material(m, source_path, choice, "%s_%x_%d" % [src.name, source_path.hash() & 0xffff, i], is_main)
+		if is_main and MCCColours.texture_of(src.materials[i]) == null:
+			src.bare = true
+	names.insert(0, atlas)
+	src.material_names = names
+
+
+## The library's entry for one mesh of one file, or {}.
+func entry_for(mesh_name: String, source_path: String) -> Dictionary:
+	for e: Dictionary in characters.values():
+		if e.source == source_path and e.mesh == mesh_name:
+			return e
+	return {}
+
+
 ## Slices one character and writes its parts. Returns a note for the user, or "".
-func add(src: MCCSource, source_path: String, combine: bool, texture: String = "") -> String:
+func add(src: MCCSource, source_path: String, combine: bool) -> String:
 	if rig() == null:
 		set_rig(src.rig)
+	dress(src, source_path)
 	var slicer: MCCSlicer = make_slicer()
 	var key: String = src.name.validate_filename().replace(".", "_")
 	var old: Dictionary = characters.get(key, {})
@@ -131,15 +185,6 @@ func add(src: MCCSource, source_path: String, combine: bool, texture: String = "
 			n += 1
 		key = "%s_%d" % [key, n]
 		old = characters.get(key, {})
-	if texture == "":
-		texture = old.get("texture", "")
-	var bare: bool = false
-	var main: int = _main_material(src)
-	for i: int in src.materials.size():
-		var is_main: bool = i == main or _same_atlas(src.materials[i], src.materials[main])
-		src.materials[i] = _store_material(src.materials[i], source_path, texture if is_main else "", "%s_%d" % [key, i], is_main)
-		if is_main and src.materials[i].albedo_texture == null:
-			bare = true
 	var parts: Dictionary = slicer.slice(src)
 	var dir: String = folder().path_join("parts").path_join(key)
 	DirAccess.make_dir_recursive_absolute(dir)
@@ -151,14 +196,15 @@ func add(src: MCCSource, source_path: String, combine: bool, texture: String = "
 			return "%s: couldn't write %s (%s)" % [key, path, error_string(err)]
 		ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE)
 		paths[slot] = path
-	characters[key] = {source = source_path, combine = combine, mesh = src.name, texture = texture, parts = paths}
+	characters[key] = {source = source_path, combine = combine, mesh = src.name, texture = old.get("texture", ""),
+		extra = old.get("extra", {}), materials = src.material_names, parts = paths}
 	var missing: PackedStringArray = PackedStringArray()
 	for slot: String in slots():
 		if not paths.has(slot):
 			missing.append(slot)
 	if not missing.is_empty():
 		return "%s: nothing found for %s" % [key, ", ".join(missing)]
-	return "%s: no texture found, use Set texture" % key if bare else ""
+	return "%s: no texture found, use Set texture" % key if src.bare else ""
 
 
 ## The material that covers most of the character: the pack's atlas.
@@ -182,7 +228,12 @@ static func _same_atlas(a: Material, b: Material) -> bool:
 	return x.ends_with(y) or y.ends_with(x) or x.right(10) == y.right(10)
 
 
-func _store_material(m: Material, source_path: String, texture: String, fallback_name: String, is_main: bool = true) -> BaseMaterial3D:
+func _store_material(m: Material, source_path: String, texture: String, fallback_name: String, is_main: bool = true) -> Material:
+	if texture.get_extension().to_lower() in ["tres", "res", "material"]:
+		var chosen: Material = load(texture) as Material if ResourceLoader.exists(texture) else null
+		if chosen != null:
+			return chosen
+		texture = ""
 	var out: BaseMaterial3D
 	if m is BaseMaterial3D:
 		out = m.duplicate()
@@ -213,10 +264,13 @@ func _store_material(m: Material, source_path: String, texture: String, fallback
 func _store_texture_file(path: String) -> Texture2D:
 	if path.begins_with("res://") and ResourceLoader.exists(path):
 		return load(path)
-	var im: Image = Image.new()
-	if im.load(path) != OK:
-		return null
-	return _store_image(im, path.get_file().get_basename())
+	var id: String = "%s %d" % [path, FileAccess.get_modified_time(path)]
+	if not _stored.has(id):  # a whole pack shares one large image, so read it once
+		var im: Image = Image.new()
+		if im.load(path) != OK:
+			return null
+		_stored[id] = _store_image(im, path.get_file().get_basename())
+	return _stored[id]
 
 
 func _store_image(im: Image, stem: String) -> Texture2D:

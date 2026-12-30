@@ -27,6 +27,8 @@ var _matching: CheckBox
 var _combine: CheckBox
 var _feet: CheckBox
 var _loops: CheckBox
+var _colours: CheckBox
+var _which: OptionButton
 var _rim: HSlider
 var _dots: MultiMeshInstance3D
 var _sliders: Dictionary = {}
@@ -71,9 +73,10 @@ func add_files(files: PackedStringArray) -> void:
 		var got: Dictionary = MCCSource.load_file(f, _combine.button_pressed)
 		notes.append_array(got.notes)
 		for src: MCCSource in got.characters:
+			library.dress(src, f)
 			fresh.append([src, f, _combine.button_pressed])
 	var old: Array = await _read_library(notes, fresh)
-	await _show("Looking for shared edge loops")
+	await _show("Looking for shared edges and clothing")
 	var changed: bool = library.learn_seams((old + fresh).map(func(e: Array) -> MCCSource: return e[0]))
 	await _cut(old + fresh if changed else fresh, notes)
 	busy = false
@@ -88,12 +91,13 @@ func recut() -> void:
 	busy = true
 	library.split_feet = _feet.button_pressed
 	library.follow_loops = _loops.button_pressed
+	library.follow_colours = _colours.button_pressed
 	library.rim_match = _rim.value * 0.01
 	for k: String in _sliders:
 		library.offsets[k] = _sliders[k].value
 	var notes: PackedStringArray = PackedStringArray()
 	var all: Array = await _read_library(notes, [])
-	await _show("Looking for shared edge loops")
+	await _show("Looking for shared edges and clothing")
 	library.learn_seams(all.map(func(e: Array) -> MCCSource: return e[0]))
 	await _cut(all, notes)
 	busy = false
@@ -123,6 +127,7 @@ func _read_library(notes: PackedStringArray, skip: Array) -> Array:
 			continue
 		for src: MCCSource in MCCSource.load_file(key[0], key[1]).characters:
 			if _in_library(src.name, key[0]):  # else the user removed it earlier
+				library.dress(src, key[0])
 				out.append([src, key[0], key[1]])
 	return out
 
@@ -148,11 +153,42 @@ func selected() -> String:
 	return _list.get_item_text(s[0]) if s.size() > 0 else ""
 
 
+## Uses an image, or a Godot material, for the chosen material of every selected
+## character. Packs have several atlases, so each character remembers its own.
 func set_texture(path: String) -> void:
-	# Characters from one pack share an atlas, so apply it to every selected one.
+	var is_image: bool = path.get_extension().to_lower() in ["png", "tga", "jpg", "jpeg"]
+	if not is_image:
+		path = ProjectSettings.localize_path(path)
+		if not path.begins_with("res://") or not load(path) is Material:
+			say("%s isn't a material in this project. Copy it and its textures into the project first, or choose an image." % path.get_file())
+			return
+	var which: String = "" if _which.selected <= 0 else _which.get_item_text(_which.selected)
 	for i: int in _list.get_selected_items():
-		library.characters[_list.get_item_text(i)].texture = path
+		var e: Dictionary = library.characters[_list.get_item_text(i)]
+		if which == "":
+			e.texture = path
+		elif which in e.get("materials", PackedStringArray()):
+			var extra: Dictionary = e.get("extra", {}).duplicate()
+			extra[which] = path
+			e.extra = extra
 	await recut()
+
+
+## Lists the materials of the selected characters: the atlas, then any others.
+func _list_materials() -> void:
+	var was: String = "" if _which.selected <= 0 else _which.get_item_text(_which.selected)
+	_which.clear()
+	_which.add_item("Main material")
+	var seen: Dictionary = {}
+	for i: int in _list.get_selected_items():
+		var names: PackedStringArray = library.characters[_list.get_item_text(i)].get("materials", PackedStringArray())
+		for m: String in names.slice(1):
+			if not seen.has(m):
+				seen[m] = true
+				_which.add_item(m)
+				if m == was:
+					_which.select(_which.item_count - 1)
+	_which.disabled = _which.item_count < 2
 
 
 ## Makes the given file's skeleton the one all parts are fitted to.
@@ -210,6 +246,7 @@ func refresh(rebuild: bool) -> void:
 	_list.clear()
 	for c: String in library.characters:
 		_list.add_item(c)
+	_list_materials()
 	if rebuild:
 		var keep: Dictionary = character.parts.duplicate()
 		character.library = library
@@ -389,13 +426,19 @@ func _build_ui() -> void:
 	_list.size_flags_vertical = SIZE_EXPAND_FILL
 	_list.tooltip_text = "Double-click to wear the whole character"
 	_list.item_activated.connect(func(i: int) -> void: wear(_list.get_item_text(i)))
+	_list.multi_selected.connect(func(_i: int, _on: bool) -> void: _list_materials())
 	left.add_child(_list)
+	_which = OptionButton.new()
+	_which.tooltip_text = "Which material Set texture changes. Some characters have a second one, such as a chain."
+	_which.clip_text = true
+	_which.fit_to_longest_item = false
+	left.add_child(_which)
 	left.add_child(_row([
-		_button("Set texture...", "Choose the atlas for the selected characters", func() -> void:
+		_button("Set texture...", "Choose an image or a Godot material for the selected characters", func() -> void:
 			if selected() == "":
 				say("Select a character first.")
 				return
-			_ask(FileDialog.FILE_MODE_OPEN_FILE, ["*.png,*.tga,*.jpg;Textures"], set_texture)),
+			_ask(FileDialog.FILE_MODE_OPEN_FILE, ["*.png,*.tga,*.jpg,*.jpeg;Textures", "*.tres,*.res,*.material;Godot materials"], set_texture)),
 		_button("Remove", "Take the selected characters out of the library", remove_selected)]))
 	left.add_child(_button("Fit to skeleton...", "Fit every part to the skeleton in this file.\nUse the model your animations were made for.",
 		func() -> void: _ask(FileDialog.FILE_MODE_OPEN_FILE, ["*.fbx,*.glb,*.gltf,*.tscn,*.scn;Characters"], set_reference)))
@@ -480,6 +523,8 @@ func _build_ui() -> void:
 	right.add_child(_heading("Cuts"))
 	_loops = _check("Follow shared edge loops", "Cut along the ring of edges your characters have in common.\nOff: flat cuts at the sliders below.", library.follow_loops)
 	right.add_child(_loops)
+	_colours = _check("Cut where clothing ends", "At the waist and knees, use the colours to find the top of a belt or boot\nand cut there. Needs the characters' textures.", library.follow_colours)
+	right.add_child(_colours)
 	var rim: Array = _slider("Match rims (cm)", 0.0, 5.0, library.rim_match * 100.0, Callable())
 	rim[0].tooltip_text = "Rims this close to the shared loop are moved onto it"
 	_rim = rim[1]
