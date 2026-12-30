@@ -17,6 +17,9 @@ single character is split over several meshes, tick *Treat each file as one char
 
 If characters come in white or grey, select them and use **Set texture...** with the pack's
 atlas. It looks for one by itself in the model's folder and in `Textures` folders above it.
+Each character keeps its own choice, so select the ones that share a texture and set it for
+them together. You can also pick a Godot material (`.tres`) from this project. If a character
+has a second material, such as a chain, choose it in the list above the button first.
 
 ## Your animations
 
@@ -36,6 +39,18 @@ match point for point. **Show shared loops** marks them with yellow dots.
   covers thinner arms and thicker sleeves. Set it to 0 to leave every mesh as it was.
 - A character without that exact ring is cut along its own nearest ring.
 - Joints with no shared loop get a flat cut. The message on the left says which.
+
+### Belts, trousers and boots
+
+At the waist and knees, **Cut where clothing ends** reads each character's own texture to
+find where one colour stops and another starts, all the way round: the top of a belt, the
+end of a trouser leg, the top of a boot. It then cuts along that edge, so a belt stays whole.
+
+- Clothing ends at different heights, so the builder picks the height that suits most of
+  them and slides each character's edge onto it, by up to 7 cm. Parts then meet at one level.
+- A character with no such edge near the joint gets a flat cut at the same level.
+- It needs textures. Set them first, or set them later and everything is cut again.
+- Turn it off, then **Re-cut everything**, to go back to shared loops and flat cuts.
 
 ## Moving a cut
 

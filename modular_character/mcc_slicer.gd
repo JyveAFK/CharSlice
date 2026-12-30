@@ -5,7 +5,9 @@ extends RefCounted
 ## 1. The mesh is moved from its own rest pose onto the reference rig's, bone by
 ##    bone. After that every character has its joints in the same places.
 ## 2. Every character is cut at the same seams. A seam is an edge loop the
-##    characters share (see MCCSeams), or a flat plane where there isn't one.
+##    characters share (see MCCSeams), or a flat plane where there isn't one. At
+##    the waist and knees each character's clothing is slid onto the plane first, so
+##    the cut runs along the top of a belt or boot (see MCCColours).
 ## 3. Each cut is capped, and the rim's bone weights depend only on the seam, so
 ##    the two sides of a joint stay together in every pose, whoever they came from.
 
@@ -22,6 +24,8 @@ var ref: MCCRig
 var offsets: Dictionary = DEFAULT_OFFSETS.duplicate()
 var split_feet: bool = false
 var seams: Dictionary = {}              ## from MCCSeams.learn(); joints without one get a flat cut
+var levels: Dictionary = {}             ## from MCCColours.learn(); joints cut where clothing ends
+var images: Dictionary = {}             ## texture -> its Image, kept while cutting
 var rim_match: float = 0.02        ## metres; rims this close to the seam are moved onto it
 
 # working copy of the mesh
@@ -54,6 +58,7 @@ class Cut:
 	var bone_a: int          ## parent-side bone at the rim
 	var bone_b: int          ## child-side bone at the rim
 	var weight_b: float
+	var span: float = 1.0    ## length of the bone the cut slides along
 	var ahead: Vector3 = Vector3.BACK  ## the way the character faces
 
 
@@ -182,6 +187,10 @@ func cuts(ideal: bool = false) -> Array[Cut]:
 		c.ahead = MCCSource.facing_of(ref)
 		c.reach = tall * (0.045 if c.name in ["elbow", "wrist", "ankle"] else 0.06)
 		c.reach_out = tall * (0.2 if c.name == "waist" else 0.11)
+		if levels.has(c.name) and not ideal:
+			var shift: float = levels[c.name].shift
+			c.point += c.normal * shift
+			c.weight_b = clampf(c.weight_b + shift / c.span, 0.1, 0.9)
 	return out
 
 
@@ -195,6 +204,7 @@ func _cut(key: String, parent: String, child: String, a: String, b: String,
 	c.bone_a = ref.bone_of[a]
 	c.bone_b = ref.bone_of[b]
 	var t: float = offsets[key]
+	c.span = maxf(ref.pos(from).distance_to(ref.pos(to)), 0.001)
 	c.point = ref.pos(from).lerp(ref.pos(to), t + (1.0 if at_end else 0.0))
 	var n: Vector3 = Vector3.ZERO
 	for i: int in range(1, line.size()):
@@ -227,9 +237,21 @@ func prepare(src: MCCSource) -> void:
 ## Returns {part name: {mesh: ArrayMesh, tris: int, loops: int}}.
 func slice(src: MCCSource) -> Dictionary:
 	prepare(src)
-	for c: Cut in cuts():
+	var list: Array[Cut] = cuts()
+	var rings: Dictionary = {}
+	if not levels.is_empty():
+		var found: Dictionary = MCCColours.find(self, src)
+		for c: Cut in list:
+			if levels.has(c.name) and found.has(c.key):
+				var ring: MCCColours.Ring = MCCColours.choose(found[c.key], levels[c.name].shift)
+				if ring != null:
+					_slide_onto(c, ring.ids)
+					rings[c.key] = ring.ids
+	for c: Cut in list:
 		var done: bool = false
-		if seams.has(c.key):
+		if levels.has(c.name):
+			done = rings.has(c.key) and _apply_ring(c, rings[c.key])
+		elif seams.has(c.key):
 			var shape: SeamShape = SeamShape.new(seams[c.key].points, seams[c.key].infl, c.normal)
 			done = shape.valid and _apply_seam(c, shape)
 		if not done:
@@ -522,6 +544,99 @@ func _apply(c: Cut) -> void:
 				_part[t] = goes
 	_cap(c, _plane_edges(above, child), _plane_edges(below, parent), parent, child, null)
 	_drop(dead)
+
+
+## Slides the mesh along the bone until a ring lies on the cut's plane. The shift is
+## greatest at the ring and fades out above and below, so a slanted or low belt moves
+## as a whole and every character ends at the same level.
+func _slide_onto(c: Cut, ids: PackedInt32Array) -> void:
+	var bx: Vector3 = c.normal.cross(Vector3.UP if absf(c.normal.y) < 0.9 else Vector3.RIGHT).normalized()
+	var by: Vector3 = c.normal.cross(bx)
+	var on_ring: Dictionary = {}
+	for w: int in ids:
+		on_ring[w] = true
+	var where: Dictionary = {}
+	for v: int in _pos.size():
+		if on_ring.has(_weld[v]):
+			where[_weld[v]] = _pos[v] - c.point
+	# Height of the ring by direction, as points sorted by angle.
+	var round_it: Array[Vector2] = []
+	for w: int in ids:
+		var d: Vector3 = where[w]
+		round_it.append(Vector2(atan2(d.dot(by), d.dot(bx)), d.dot(c.normal)))
+	round_it.sort_custom(func(x: Vector2, y: Vector2) -> bool: return x.x < y.x)
+	round_it.append(round_it[0] + Vector2(TAU, 0.0))
+	round_it.insert(0, round_it[-2] - Vector2(TAU, 0.0))
+	var other: Vector3 = Vector3.INF
+	if c.name == "knee":
+		other = ref.pos("lowerleg_" + ("r" if c.key.ends_with("L") else "l"))
+	for v: int in _pos.size():
+		var d: Vector3 = _pos[v] - c.point
+		var h: float = d.dot(c.normal)
+		if on_ring.has(_weld[v]):
+			_pos[v] -= c.normal * h
+			continue
+		var side: Vector3 = d - c.normal * h
+		if absf(h) > MCCColours.FADE * 2.0 or side.length() > c.reach_out * 1.3:
+			continue
+		if other != Vector3.INF:
+			var there: Vector3 = _pos[v] - other
+			if (there - c.normal * there.dot(c.normal)).length() < side.length():
+				continue  # on the other leg
+		var a: float = atan2(d.dot(by), d.dot(bx))
+		var i: int = 1
+		while i < round_it.size() - 1 and round_it[i].x < a:
+			i += 1
+		var low: Vector2 = round_it[i - 1]
+		var high: Vector2 = round_it[i]
+		var level: float = lerpf(low.y, high.y, clampf((a - low.x) / maxf(high.x - low.x, 1e-6), 0.0, 1.0))
+		_pos[v] -= c.normal * level * (1.0 - smoothstep(0.0, MCCColours.FADE, absf(h - level)))
+
+
+## Cuts along one of the mesh's own rings, which must already lie on the cut's plane.
+## Returns false, leaving the mesh untouched, if that doesn't bring it apart.
+func _apply_ring(c: Cut, ids: PackedInt32Array) -> bool:
+	var parent: int = PARTS.find(c.parent)
+	var child: int = PARTS.find(c.child)
+	var here: PackedInt32Array = PackedInt32Array()
+	for t: int in _tris.size():
+		if _part[t] == parent:
+			here.append(t)
+	var body: PackedInt32Array = PackedInt32Array()
+	var whole: PackedInt32Array = PackedInt32Array()
+	var ring_points: Dictionary = {}
+	for w: int in ids:
+		ring_points[w] = true
+	for shell: PackedInt32Array in _groups(here).values():
+		var has_ring: bool = false
+		for t: int in shell:
+			has_ring = has_ring or ring_points.has(_weld[_tris[t][0]])
+		var span: Vector2 = beyond_range(shell, c)
+		if has_ring:
+			body = shell
+		elif span.x >= 0.5:
+			whole.append_array(shell)
+		elif span.y > 0.5:
+			if shell.size() > here.size() * 0.15:
+				return false  # a second large piece crosses the joint and needs a flat cut
+			if _beyond_mean(shell, c) > 0.5:
+				whole.append_array(shell)
+	if body.is_empty():
+		return false
+	_ring.clear()
+	_on_plane.clear()
+	for i: int in ids.size():
+		_ring[Vector2i(mini(ids[i], ids[(i + 1) % ids.size()]), maxi(ids[i], ids[(i + 1) % ids.size()]))] = true
+		_on_plane[ids[i]] = true
+	var was: PackedInt32Array = _part.duplicate()
+	var done: bool = _flood(body, c, null, true, parent, child)
+	_ring.clear()
+	if not done:
+		_part = was
+		return false
+	for t: int in whole:
+		_part[t] = child
+	return true
 
 
 func _drop(dead: Dictionary) -> void:
