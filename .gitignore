@@ -23,3 +23,15 @@ mono_crash.*.json
 *.exe
 # Uncomment if your project does not version PCK files as runtime dependencies.
 # *.pck
+
+# Licensed character assets and everything made from them.
+# The builder writes sliced parts to library/ and finished characters to characters/.
+/library/
+/characters/
+/samples/
+*.[fF][bB][xX]
+*.[gG][lL][bB]
+*.[gG][lL][tT][fF]
+*.[fF][bB][xX].import
+*.[gG][lL][bB].import
+*.[gG][lL][tT][fF].import
