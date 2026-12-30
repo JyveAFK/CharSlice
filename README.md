@@ -1,0 +1,80 @@
+# Modular Character Builder
+
+Cuts rigged characters into sealed, swappable parts and mixes them on one skeleton.
+Made and tested with Godot 4.8. No plugins or Blender needed.
+
+## Start
+
+1. Open this folder as a project in Godot and press F5.
+2. **Add characters...** and pick your FBX files (or drop them on the window). GLB and
+   project scenes work too.
+3. Pick parts on the right, or press **Randomise**. Lock the ones you want to keep.
+4. **Walk** and **Pull apart** let you check the seams.
+5. **Godot scene** or **GLB** saves the result into `characters/`.
+
+A file with many characters on one skeleton gives one library entry per character. If a
+single character is split over several meshes, tick *Treat each file as one character*.
+
+If characters come in white or grey, select them and use **Set texture...** with the pack's
+atlas. It looks for one by itself in the model's folder and in `Textures` folders above it.
+
+## Your animations
+
+The first character you add supplies the skeleton all parts share. To use a different
+one, choose **Fit to skeleton...** and pick the model (or imported scene) your animations
+were made for. Do this if you retarget with a BoneMap on import, because that renames bones.
+
+## Where it cuts
+
+The builder looks for rings of edges that at least two of your characters have in common
+at the neck, shoulders, elbows, wrists, waist and knees, and cuts along those. Rims then
+match point for point. **Show shared loops** marks them with yellow dots.
+
+- Add characters from the same pack together. If a later one changes the shared loops,
+  everything is cut again for you.
+- **Match rims** moves a rim onto the shared loop when it is within that distance, which
+  covers thinner arms and thicker sleeves. Set it to 0 to leave every mesh as it was.
+- A character without that exact ring is cut along its own nearest ring.
+- Joints with no shared loop get a flat cut. The message on the left says which.
+
+## Moving a cut
+
+The **Cuts** sliders slide each cut along its bone. With shared loops on, they move where it
+looks, so a nudge picks the next ring along. Press **Re-cut everything** to apply.
+Keep the source files where they are, since re-cutting reads them again.
+
+## Using the parts in a game
+
+Copy `modular_character/` and `library/` into the game, at the same paths.
+
+    var c: ModularCharacter = ModularCharacter.new()
+    c.library = load("res://library/library.tres")
+    add_child(c)
+    c.randomize_parts()
+    c.set_part("Head", "SM_Chr_Astronaut")
+
+A scene saved with **Godot scene** has no script, but it does use the files in `library/`.
+
+## What stays out of this repository
+
+This repository holds code only. Synty packs are licensed assets, and the parts cut from
+them are too, so `.gitignore` leaves out `library/`, `characters/` and model files. Keep pack
+textures outside this folder, since images are not ignored.
+
+## Working on the code
+
+- Write types out in full (`var x: float = 2.5`), without `:=`.
+- Where a whole-number division should round down, say so with `floori(a / 3.0)`.
+
+The project settings turn on editor warnings for both.
+
+## What to expect
+
+- Helmets, hair, backpacks and pads that follow one bone stay whole.
+- Where two parts differ in thickness you see a step, with a flat cap instead of a hole.
+- The waist and legs vary most between characters, so that is where steps show. Slide the
+  cut, or pick parts of a similar cut and thickness.
+- Meshes that aren't a whole body, such as a cape attachment, are skipped and listed.
+- Blend shapes are dropped.
+- Red "No loader found" or "Can't open file" lines in the console while adding an FBX are
+  Godot looking for the texture path stored in that file. They are harmless.
