@@ -30,6 +30,7 @@ var _loops: CheckBox
 var _colours: CheckBox
 var _which: OptionButton
 var _rim: HSlider
+var _taper: HSlider
 var _dots: MultiMeshInstance3D
 var _sliders: Dictionary = {}
 var _name: LineEdit
@@ -93,6 +94,7 @@ func recut() -> void:
 	library.follow_loops = _loops.button_pressed
 	library.follow_colours = _colours.button_pressed
 	library.rim_match = _rim.value * 0.01
+	library.taper = _taper.value
 	for k: String in _sliders:
 		library.offsets[k] = _sliders[k].value
 	var notes: PackedStringArray = PackedStringArray()
@@ -529,6 +531,10 @@ func _build_ui() -> void:
 	rim[0].tooltip_text = "Rims this close to the shared loop are moved onto it"
 	_rim = rim[1]
 	right.add_child(rim[0])
+	var taper: Array = _slider("Taper joins", 0.0, 1.0, library.taper, Callable())
+	taper[0].tooltip_text = "Brings both sides of the waist and knee joins towards one size, so there is less\nof a step. Thick clothing is drawn in near the cut and slim parts are let out."
+	_taper = taper[1]
+	right.add_child(taper[0])
 	for k: String in CUT_LABELS:
 		var s: Array = _slider(CUT_LABELS[k], -0.6, 0.9, library.offsets.get(k, 0.0), Callable())
 		_sliders[k] = s[1]

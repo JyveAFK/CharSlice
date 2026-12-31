@@ -25,6 +25,8 @@ var offsets: Dictionary = DEFAULT_OFFSETS.duplicate()
 var split_feet: bool = false
 var seams: Dictionary = {}              ## from MCCSeams.learn(); joints without one get a flat cut
 var levels: Dictionary = {}             ## from MCCColours.learn(); joints cut where clothing ends
+var taper: float = 0.0             ## 0 to 1; how far rims are brought to the shared outlines
+var outlines: Dictionary = {}           ## from MCCTaper.learn()
 var images: Dictionary = {}             ## texture -> its Image, kept while cutting
 var rim_match: float = 0.02        ## metres; rims this close to the seam are moved onto it
 
@@ -238,25 +240,42 @@ func prepare(src: MCCSource) -> void:
 func slice(src: MCCSource) -> Dictionary:
 	prepare(src)
 	var list: Array[Cut] = cuts()
-	var rings: Dictionary = {}
-	if not levels.is_empty():
-		var found: Dictionary = MCCColours.find(self, src)
+	var rings: Dictionary = slide_clothing(src)
+	if taper > 0.0:
 		for c: Cut in list:
-			if levels.has(c.name) and found.has(c.key):
-				var ring: MCCColours.Ring = MCCColours.choose(found[c.key], levels[c.name].shift)
-				if ring != null:
-					_slide_onto(c, ring.ids)
-					rings[c.key] = ring.ids
+			if outlines.has(c.key) and MCCTaper.applies(self, c):
+				MCCTaper.apply(self, c, rings.get(c.key, PackedInt32Array()), outlines[c.key], taper)
 	for c: Cut in list:
 		var done: bool = false
 		if levels.has(c.name):
 			done = rings.has(c.key) and _apply_ring(c, rings[c.key])
+			# On legs that bend backwards, like an animal's, the shin runs beside the flat
+			# cut and not through it. Part them behind the knee, which still leaves the
+			# thigh reaching down to the shared level.
+			if c.name == "knee" and not done and MCCTaper.outline(self, c, PackedInt32Array()).is_empty():
+				c.normal = (c.normal * 0.4 - c.ahead).normalized()
 		elif seams.has(c.key):
 			var shape: SeamShape = SeamShape.new(seams[c.key].points, seams[c.key].infl, c.normal)
 			done = shape.valid and _apply_seam(c, shape)
 		if not done:
 			_apply(c)
 	return _build(src)
+
+
+## Moves the ends of a prepared character's clothing onto the shared levels. Returns the
+## rings to cut along, by cut key.
+func slide_clothing(src: MCCSource) -> Dictionary:
+	var rings: Dictionary = {}
+	if levels.is_empty():
+		return rings
+	var found: Dictionary = MCCColours.find(self, src)
+	for c: Cut in cuts():
+		if levels.has(c.name) and found.has(c.key):
+			var ring: MCCColours.Ring = MCCColours.choose(found[c.key], levels[c.name].shift)
+			if ring != null:
+				_slide_onto(c, ring.ids)
+				rings[c.key] = ring.ids
+	return rings
 
 
 # --- 1. fitting ---------------------------------------------------------------
