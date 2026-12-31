@@ -36,11 +36,10 @@ func rebuild() -> void:
 		var mi: MeshInstance3D = MeshInstance3D.new()
 		mi.name = slot
 		skeleton.add_child(mi)
-		mi.skin = library.skin
 		mi.skeleton = NodePath("..")
 		_meshes[slot] = mi
 		if parts.has(slot):
-			mi.mesh = library.mesh(parts[slot], slot)
+			_wear(mi, library.mesh(parts[slot], slot))
 
 
 ## Pass "" as the character to leave the slot empty.
@@ -50,7 +49,13 @@ func set_part(slot: String, character: String) -> void:
 	else:
 		parts[slot] = character
 	if _meshes.has(slot):
-		_meshes[slot].mesh = library.mesh(character, slot)
+		_wear(_meshes[slot], library.mesh(character, slot))
+
+
+## A mesh and its skin belong together: the mesh's weights count along that skin's bones.
+func _wear(mi: MeshInstance3D, mesh: Mesh) -> void:
+	mi.mesh = mesh
+	mi.skin = library.skin_of(mesh)
 
 
 func part_node(slot: String) -> MeshInstance3D:
@@ -76,7 +81,9 @@ func randomize_parts(rng: RandomNumberGenerator = null, matching: bool = true, l
 
 
 ## A plain copy (Skeleton3D + MeshInstance3D nodes, no script) ready to be saved.
-func to_plain_scene(scene_name: String) -> Node3D:
+## With `list_all_bones`, the first part also lists the bones no part uses. A GLB needs
+## that, because importers drop bones that no skin mentions, and animations may use them.
+func to_plain_scene(scene_name: String, list_all_bones: bool = false) -> Node3D:
 	var root: Node3D = Node3D.new()
 	root.name = scene_name
 	var sk: Skeleton3D = library.rig().make_skeleton()
@@ -88,7 +95,10 @@ func to_plain_scene(scene_name: String) -> Node3D:
 		var mi: MeshInstance3D = MeshInstance3D.new()
 		mi.name = slot
 		mi.mesh = _meshes[slot].mesh
-		mi.skin = library.skin
+		mi.skin = _meshes[slot].skin
+		if list_all_bones:
+			mi.skin = library.rig().with_all_bones(mi.skin)
+			list_all_bones = false
 		sk.add_child(mi)
 		mi.skeleton = NodePath("..")
 		mi.owner = root

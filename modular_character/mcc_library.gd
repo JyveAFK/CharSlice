@@ -3,11 +3,13 @@ extends Resource
 ## Every sliced part, plus the one skeleton they all share. Saved as library.tres;
 ## copy its folder together with modular_character/ into a game to use the parts.
 
+const SKIN_META: StringName = &"skin"
+
 @export var bone_names: PackedStringArray = PackedStringArray()
 @export var bone_parents: PackedInt32Array = PackedInt32Array()
 @export var bone_rests: Array[Transform3D] = []
 @export var skeleton_xform: Transform3D = Transform3D.IDENTITY
-@export var skin: Skin
+@export var skin: Skin  ## every bone; only for parts cut before they had skins of their own
 ## Character name -> {source, combine, mesh, texture, extra, materials, parts: {slot: path of the mesh}}.
 ## `texture` is the image or material chosen for the atlas; `extra` holds the same for
 ## its other materials, by name. `materials` lists all their names, the atlas first.
@@ -66,6 +68,13 @@ func mesh(character: String, slot: String) -> Mesh:
 	if not characters.has(character) or not characters[character].parts.has(slot):
 		return null
 	return load(characters[character].parts[slot])
+
+
+## The bones that move a part. It is stored with the mesh, whose weights count along it.
+func skin_of(part: Mesh) -> Skin:
+	if part != null and part.has_meta(SKIN_META):
+		return part.get_meta(SKIN_META)
+	return skin
 
 
 # --- writing (used by the builder) ---------------------------------------------
@@ -197,8 +206,16 @@ func add(src: MCCSource, source_path: String, combine: bool) -> String:
 	DirAccess.make_dir_recursive_absolute(dir)
 	var paths: Dictionary = {}
 	for slot: String in parts:
-		var path: String = dir.path_join(slot + ".res")
-		var err: Error = ResourceSaver.save(parts[slot].mesh, path)
+		# The skin is a file too, so that scenes saved earlier follow when a part is cut again.
+		# The names differ from the old "Head.res", whose scenes need the full bone list.
+		var mesh: ArrayMesh = parts[slot].mesh
+		var path: String = dir.path_join(slot + "_mesh.res")
+		var skin_path: String = dir.path_join(slot + "_skin.res")
+		var err: Error = ResourceSaver.save(mesh.get_meta(SKIN_META), skin_path)
+		if err != OK:
+			return "%s: couldn't write %s (%s)" % [key, skin_path, error_string(err)]
+		mesh.set_meta(SKIN_META, ResourceLoader.load(skin_path, "", ResourceLoader.CACHE_MODE_REPLACE))
+		err = ResourceSaver.save(mesh, path)
 		if err != OK:
 			return "%s: couldn't write %s (%s)" % [key, path, error_string(err)]
 		ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE)
