@@ -234,7 +234,8 @@ func prepare(src: MCCSource) -> void:
 		_part.append(PARTS.find("Torso"))
 
 
-## Returns {part name: {mesh: ArrayMesh, tris: int, loops: int}}.
+## Returns {part name: {mesh: ArrayMesh, tris: int, loops: int}}. Each mesh carries its own
+## skin (see MCCLibrary.skin_of), which lists only the bones that move that part.
 func slice(src: MCCSource) -> Dictionary:
 	prepare(src)
 	var list: Array[Cut] = cuts()
@@ -1202,6 +1203,10 @@ func _build(src: MCCSource) -> Dictionary:
 		if by_surf.is_empty():
 			continue
 		var mesh: ArrayMesh = ArrayMesh.new()
+		var used: PackedInt32Array = _bones_moving(part)
+		var slot_of: Dictionary = {}  # bone -> its place in the part's own skin
+		for i: int in used.size():
+			slot_of[used[i]] = i
 		var count: int = 0
 		for s: int in by_surf:
 			var remap: Dictionary = {}
@@ -1216,13 +1221,37 @@ func _build(src: MCCSource) -> Dictionary:
 						a.u.append(_uv[v])
 						a.u2.append(_uv2[v])
 						a.c.append(_col[v])
-						a.b.append_array(_bone.slice(v * 4, v * 4 + 4))
-						a.w.append_array(_wt.slice(v * 4, v * 4 + 4))
+						for j: int in range(v * 4, v * 4 + 4):
+							var on: bool = _counts(_wt[j])
+							a.b.append(slot_of[_bone[j]] if on else 0)
+							a.w.append(_wt[j] if on else 0.0)
 					a.i.append(remap[v])
 			_add_surface(mesh, a, src, src.materials[s])
 			count += floori(a.i.size() / 3.0)
+		mesh.set_meta(MCCLibrary.SKIN_META, ref.make_skin(used))
 		out[PARTS[part]] = {mesh = mesh, tris = count, loops = _cap_count.get(part, 0)}
 	return out
+
+
+## Bones with any weight on a part, in skeleton order.
+func _bones_moving(part: int) -> PackedInt32Array:
+	var seen: Dictionary = {}
+	for t: int in _tris.size():
+		if _part[t] != part:
+			continue
+		for k: int in 3:
+			var v: int = _tris[t][k]
+			for j: int in range(v * 4, v * 4 + 4):
+				if _counts(_wt[j]):
+					seen[_bone[j]] = true
+	var out: PackedInt32Array = PackedInt32Array(seen.keys())
+	out.sort()
+	return out
+
+
+## Meshes store weights in 16 bits, so anything smaller than one step is no weight at all.
+static func _counts(weight: float) -> bool:
+	return roundi(weight * 65535.0) > 0
 
 
 static func _blank() -> Dictionary:

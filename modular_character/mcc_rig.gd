@@ -93,11 +93,24 @@ func make_skeleton() -> Skeleton3D:
 	return sk
 
 
-func make_skin() -> Skin:
+## Binds every bone, or only the ones given, in that order.
+func make_skin(only: PackedInt32Array = PackedInt32Array()) -> Skin:
 	var skin: Skin = Skin.new()
-	for i: int in names.size():
+	for i: int in (PackedInt32Array(range(names.size())) if only.is_empty() else only):
 		skin.add_named_bind(names[i], world[i].affine_inverse())
 	return skin
+
+
+## A copy of a skin with the bones it leaves out added at the end, so weights still fit.
+func with_all_bones(part: Skin) -> Skin:
+	var out: Skin = part.duplicate()
+	var listed: Dictionary = {}
+	for i: int in part.get_bind_count():
+		listed[String(part.get_bind_name(i))] = true
+	for i: int in names.size():
+		if not listed.has(names[i]):
+			out.add_named_bind(names[i], world[i].affine_inverse())
+	return out
 
 
 # --- role detection ---------------------------------------------------------

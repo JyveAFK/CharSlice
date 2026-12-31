@@ -70,6 +70,13 @@ Copy `modular_character/` and `library/` into the game, at the same paths.
 
 A scene saved with **Godot scene** has no script, but it does use the files in `library/`.
 
+Each part lists only the bones that move it, usually 2 to 10, in a skin saved beside its
+mesh (`Head_mesh.res`, `Head_skin.res`). To place a part yourself, set both on the
+MeshInstance3D: `library.skin_of(mesh)` gives the skin. The shared skeleton keeps every bone,
+so animations and attachments work as before. Parts cut with an older version keep the full
+list until you press **Re-cut everything**. Scenes saved before that go on using the old
+part files, so save them again to update them.
+
 ## What stays out of this repository
 
 This repository holds code only. Synty packs are licensed assets, and the parts cut from

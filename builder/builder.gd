@@ -275,7 +275,7 @@ func save_scene(path: String) -> void:
 
 
 func export_glb(path: String) -> void:
-	var root: Node3D = character.to_plain_scene(path.get_file().get_basename())
+	var root: Node3D = character.to_plain_scene(path.get_file().get_basename(), true)
 	var doc: GLTFDocument = GLTFDocument.new()
 	var state: GLTFState = GLTFState.new()
 	var err: Error = doc.append_from_scene(root, state)
