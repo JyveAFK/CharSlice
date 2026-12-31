@@ -18,6 +18,8 @@ extends Resource
 @export var follow_colours: bool = true
 @export var levels: Dictionary = {}
 @export var rim_match: float = 0.02
+@export var taper: float = 0.0
+@export var outlines: Dictionary = {}
 @export var seams: Dictionary = {}
 
 var _rig: MCCRig
@@ -84,6 +86,8 @@ func make_slicer() -> MCCSlicer:
 	slicer.seams = seams
 	slicer.levels = levels
 	slicer.rim_match = rim_match
+	slicer.taper = taper
+	slicer.outlines = outlines
 	return slicer
 
 
@@ -98,6 +102,7 @@ func learn_seams(sources: Array) -> bool:
 	levels = {}
 	seams = MCCSeams.learn(make_slicer(), sources) if follow_loops else {}
 	levels = MCCColours.learn(make_slicer(), sources) if follow_colours else {}
+	outlines = MCCTaper.learn(make_slicer(), sources) if taper > 0.0 else {}
 	return before != _seam_key()
 
 
@@ -107,6 +112,8 @@ func _seam_key() -> int:
 		all.append([k, seams[k].points])
 	for k: String in levels:
 		all.append([k, levels[k].shift])
+	for k: String in outlines:
+		all.append([k, outlines[k]])
 	return hash(all)
 
 

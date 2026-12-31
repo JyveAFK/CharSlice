@@ -52,6 +52,14 @@ end of a trouser leg, the top of a boot. It then cuts along that edge, so a belt
 - It needs textures. Set them first, or set them later and everything is cut again.
 - Turn it off, then **Re-cut everything**, to go back to shared loops and flat cuts.
 
+### Tapered joins
+
+Parts from different characters meet at one level but not always at one thickness, so a
+bulky belt over a slim waist leaves a step. **Taper joins** draws thick rims in and lets slim
+ones out, towards the middle size of all your characters, over 10 cm either side of the
+waist and knee cuts. 0 leaves every mesh as it was and 1 brings the rims fully to one size.
+Press **Re-cut everything** to apply it.
+
 ## Moving a cut
 
 The **Cuts** sliders slide each cut along its bone. With shared loops on, they move where it
@@ -87,6 +95,9 @@ The project settings turn on editor warnings for both.
 
 - Helmets, hair, backpacks and pads that follow one bone stay whole.
 - Where two parts differ in thickness you see a step, with a flat cap instead of a hole.
+  **Taper joins** makes it smaller.
+- Legs that bend backwards, like an animal's, are parted behind the knee. They join other
+  characters' hips there, with the shin set back.
 - The waist and legs vary most between characters, so that is where steps show. Slide the
   cut, or pick parts of a similar cut and thickness.
 - Meshes that aren't a whole body, such as a cape attachment, are skipped and listed.
