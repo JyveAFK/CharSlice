@@ -15,12 +15,23 @@ var weights: PackedFloat32Array = PackedFloat32Array() ## 4 per vertex
 var tris: PackedInt32Array = PackedInt32Array()
 var tri_surf: PackedInt32Array = PackedInt32Array()
 var materials: Array[Material] = []
+var pieces: PackedStringArray = PackedStringArray()  ## per surface: Sidekick piece code such as "HEAD", or ""
+var sidekick: bool = false         ## a Synty Sidekick character, of which only the head is read
+var borrowed_texture: String = ""  ## taken from another Sidekick head in the library
 var has_uv2: bool = false
 var has_col: bool = false
 var dressed: bool = false          ## its materials are the ones it will be saved with
 var bare: bool = false             ## no texture was found for its atlas
 var material_names: PackedStringArray = PackedStringArray()  ## the atlas first, then the others
 var colour_rings: Dictionary = {}  ## cut key -> rings, filled in by MCCColours
+
+
+## Sidekick characters are built from separate meshes with names like
+## SK_ELVN_BASE_01_01HEAD_EV01. These are the ones that belong to the head.
+const SIDEKICK_HEAD: Array = ["HEAD", "HAIR", "EBRL", "EBRR", "EYEL", "EYER", "EARL", "EARR", "FCHR",
+	"NOSE", "TETH", "TONG", "AHED", "AFAC"]
+const SIDEKICK_GEAR: Array = ["AHED", "AFAC"]  ## helmets, hats, masks and glasses
+const SHAPES: StringName = &"shape_weights"
 
 
 ## Loads the file and returns an instanced scene, or null.
@@ -42,7 +53,28 @@ static func open_scene(path: String) -> Node:
 		state = GLTFState.new()
 	if doc.append_from_file(path, state) != OK:
 		return null
-	return doc.generate_scene(state)
+	var root: Node = doc.generate_scene(state)
+	_note_shapes(state)
+	return root
+
+
+## Godot leaves every blend shape at 0 here, so note the amounts the file was saved with.
+static func _note_shapes(state: GLTFState) -> void:
+	var nodes: Array = state.json.get("nodes", [])
+	var meshes: Array = state.json.get("meshes", [])
+	for i: int in nodes.size():
+		if not nodes[i].has("mesh"):
+			continue
+		var amounts: Array = nodes[i].get("weights", meshes[int(nodes[i]["mesh"])].get("weights", []))
+		var n: Node = state.get_scene_node(i)
+		if n != null and not amounts.is_empty():
+			n.set_meta(SHAPES, PackedFloat32Array(amounts))
+
+
+## The four-letter code in a Sidekick mesh's name, or "".
+static func piece_of(mesh_name: String) -> String:
+	var m: RegExMatch = RegEx.create_from_string("^SK_.*_\\d\\d([A-Z]{4})_").search(mesh_name)
+	return m.get_string(1) if m != null else ""
 
 
 ## Returns {characters: Array[MCCSource], notes: PackedStringArray}.
@@ -71,9 +103,13 @@ static func load_file(path: String, combine: bool = false) -> Dictionary:
 		if rig.error != "":
 			notes.append("%s: %s" % [base, rig.error])
 			continue
+		var meshes: Array = by_skeleton[sk]
+		var is_sidekick: bool = meshes.any(func(im: Dictionary) -> bool: return piece_of(im.name) == "HEAD")
+		if is_sidekick:
+			meshes = meshes.filter(func(im: Dictionary) -> bool: return piece_of(im.name) in SIDEKICK_HEAD)
 		var full: Array[MCCSource] = []
 		var partial: Array[MCCSource] = []
-		for im: Dictionary in by_skeleton[sk]:
+		for im: Dictionary in meshes:
 			var src: MCCSource = MCCSource.new()
 			src.rig = rig
 			src.name = String(im.name)
@@ -82,11 +118,15 @@ static func load_file(path: String, combine: bool = false) -> Dictionary:
 				full.append(src)
 			else:
 				partial.append(src)
-		if combine or full.size() <= 1:
+		if combine or is_sidekick or full.size() <= 1:
 			var all: Array[MCCSource] = full + partial
 			for i: int in range(1, all.size()):
 				all[0]._append(all[i])
-			all[0].name = base if by_skeleton.size() == 1 else all[0].name
+			all[0].sidekick = is_sidekick
+			if by_skeleton.size() == 1:
+				all[0].name = base
+			elif is_sidekick:
+				all[0].name = "%s_%d" % [base, found.size() + 1]
 			found.append(all[0])
 		else:
 			found.append_array(full)
@@ -118,7 +158,31 @@ static func _as_mesh_instance(n: Node) -> Dictionary:
 		if n is MeshInstance3D and n.get_surface_override_material(i):
 			m = n.get_surface_override_material(i)
 		mats.append(m)
-	return {name = n.name, mesh = mesh, skin = n.skin, skeleton = sk, materials = mats}
+	var shapes: PackedFloat32Array = n.get_meta(SHAPES, PackedFloat32Array())
+	if shapes.is_empty() and n is MeshInstance3D:
+		for i: int in n.get_blend_shape_count():
+			shapes.append(n.get_blend_shape_value(i))
+	return {name = n.name, mesh = mesh, skin = n.skin, skeleton = sk, materials = mats, shapes = shapes}
+
+
+## Moves a surface's vertices and normals to the blend shapes the character was saved with.
+static func _apply_shapes(mesh: Mesh, s: int, shapes: PackedFloat32Array, a: Array) -> void:
+	if not mesh is ArrayMesh or mesh.get_blend_shape_count() == 0:
+		return
+	var targets: Array[Array] = mesh.surface_get_blend_shape_arrays(s)
+	var absolute: bool = mesh.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_NORMALIZED
+	for field: int in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL]:
+		if a[field] == null:
+			continue
+		var base: PackedVector3Array = a[field]
+		var out: PackedVector3Array = base.duplicate()
+		for i: int in mini(shapes.size(), targets.size()):
+			if shapes[i] == 0.0 or targets[i][field] == null:
+				continue
+			var to: PackedVector3Array = targets[i][field]
+			for v: int in out.size():
+				out[v] += (to[v] - base[v] if absolute else to[v]) * shapes[i]
+		a[field] = out
 
 
 func _read(im: Dictionary, sk: Skeleton3D) -> void:
@@ -139,6 +203,7 @@ func _read(im: Dictionary, sk: Skeleton3D) -> void:
 		if mesh is ArrayMesh and mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
 			continue
 		var a: Array = mesh.surface_get_arrays(s)
+		_apply_shapes(mesh, s, im.shapes, a)
 		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
 		var n: PackedVector3Array = a[Mesh.ARRAY_NORMAL] if a[Mesh.ARRAY_NORMAL] else PackedVector3Array()
 		if a[Mesh.ARRAY_BONES] == null or v.is_empty():
@@ -186,6 +251,7 @@ func _read(im: Dictionary, sk: Skeleton3D) -> void:
 			idx = PackedInt32Array(range(v.size()))
 		var surf: int = materials.size()
 		materials.append(im.materials[s])
+		pieces.append(piece_of(im.name))
 		for i: int in idx.size():
 			tris.append(start + idx[i])
 		for i: int in floori(idx.size() / 3.0):
@@ -272,5 +338,6 @@ func _append(o: MCCSource) -> void:
 	for s: int in o.tri_surf:
 		tri_surf.append(surf + s)
 	materials.append_array(o.materials)
+	pieces.append_array(o.pieces)
 	has_uv2 = has_uv2 or o.has_uv2
 	has_col = has_col or o.has_col

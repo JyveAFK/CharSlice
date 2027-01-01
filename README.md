@@ -21,6 +21,29 @@ Each character keeps its own choice, so select the ones that share a texture and
 them together. You can also pick a Godot material (`.tres`) from this project. If a character
 has a second material, such as a chain, choose it in the list above the button first.
 
+## Sidekick heads
+
+Add a Synty Sidekick character (GLB or FBX, with its separate `SK_...` meshes) like any other
+file. Only its head is used: face, eyes, ears, hair and headgear are moved onto the shared
+skeleton and the neck is cut to match. The rest of its body is left out.
+
+- **Headgear** is a part of its own, so a helmet can go on and off. **(none)** takes it off.
+  Randomise puts a head's own headgear on about half the time.
+- Double-clicking a Sidekick in the list changes the head and headgear and keeps the body.
+- The face keeps the shape it was saved with. Expressions are not kept.
+- If the file has no texture, choose one with **Set texture...** once. Later Sidekick heads
+  start with the same one.
+
+## Skin colour
+
+With **Match the head** on, bare skin on the whole body takes the colour of the head you pick.
+Click a swatch, or the **Any colour** bar, to use another colour for the head and the body.
+Randomise leaves your choice alone. Tick **Match the head** to go back.
+
+Skin is found by its colour: the one that covers the face and turns up on the body too. Paint,
+scars, slime and very discoloured skin on mutants stay as they are. Parts cut with an older
+version don't change colour until you press **Re-cut everything**.
+
 ## Your animations
 
 The first character you add supplies the skeleton all parts share. To use a different
@@ -75,6 +98,7 @@ Copy `modular_character/` and `library/` into the game, at the same paths.
     add_child(c)
     c.randomize_parts()
     c.set_part("Head", "SM_Chr_Astronaut")
+    c.skin_colour = Color("8fbf5a")  # leave it out to match the head
 
 A scene saved with **Godot scene** has no script, but it does use the files in `library/`.
 
@@ -108,6 +132,6 @@ The project settings turn on editor warnings for both.
 - The waist and legs vary most between characters, so that is where steps show. Slide the
   cut, or pick parts of a similar cut and thickness.
 - Meshes that aren't a whole body, such as a cape attachment, are skipped and listed.
-- Blend shapes are dropped.
+- Blend shapes can't be animated afterwards. Parts keep the shape the file was saved with.
 - Red "No loader found" or "Can't open file" lines in the console while adding an FBX are
   Godot looking for the texture path stored in that file. They are harmless.

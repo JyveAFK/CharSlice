@@ -4,9 +4,12 @@ extends Control
 const LIBRARY: String = "res://library/library.tres"
 const CUT_LABELS: Dictionary = {neck = "Neck", shoulder = "Shoulders", elbow = "Elbows", wrist = "Wrists",
 	waist = "Waist", knee = "Knees", ankle = "Ankles"}
-const SLOT_LABELS: Dictionary = {Head = "Head", Torso = "Torso", UpperArmL = "Upper arm L", UpperArmR = "Upper arm R",
+const SLOT_LABELS: Dictionary = {Head = "Head", Headgear = "Headgear", Torso = "Torso", UpperArmL = "Upper arm L", UpperArmR = "Upper arm R",
 	LowerArmL = "Lower arm L", LowerArmR = "Lower arm R", HandL = "Hand L", HandR = "Hand R", Hips = "Hips",
 	LegL = "Leg L", LegR = "Leg R", FootL = "Foot L", FootR = "Foot R"}
+
+const SKINS: Array = ["ffdbb0", "e8b894", "c7986a", "a8754f", "906850", "6b4630", "45291d", "9aa3a8",
+	"8fbf5a", "4f7a45", "5f9ea8", "4a6fb0", "362d55", "7a4fa0", "b04848", "d8d4c8"]
 
 var library: MCCLibrary
 var character: ModularCharacter
@@ -33,6 +36,9 @@ var _rim: HSlider
 var _taper: HSlider
 var _dots: MultiMeshInstance3D
 var _sliders: Dictionary = {}
+var _swatches: HFlowContainer
+var _picker: ColorPickerButton
+var _follow_head: CheckBox
 var _name: LineEdit
 var _pivot: Node3D
 var _camera: Camera3D
@@ -228,6 +234,8 @@ func remove_selected() -> void:
 
 func wear(who: String) -> void:
 	for slot: String in library.slots():
+		if library.is_head_only(who) and not slot in ["Head", "Headgear"]:
+			continue  # keep the body that is on
 		if not _locks[slot].button_pressed:
 			character.set_part(slot, who if library.characters[who].parts.has(slot) else "")
 	_sync_pickers()
@@ -261,6 +269,7 @@ func refresh(rebuild: bool) -> void:
 					keep[slot] = library.characters.keys()[0]
 		character.parts = keep
 	_build_slots()
+	_build_swatches()
 	_apply_spread()
 	_place_dots()
 
@@ -326,7 +335,7 @@ func turn(role: String, axis: Vector3, angle: float, by: Basis = Basis.IDENTITY)
 
 
 func _apply_spread() -> void:
-	var dirs: Dictionary = {Head = Vector3(0, 1, 0), Torso = Vector3.ZERO, UpperArmL = Vector3(.7, 0, 0), LowerArmL = Vector3(1.4, 0, 0),
+	var dirs: Dictionary = {Head = Vector3(0, 1, 0), Headgear = Vector3(0, 1.6, 0), Torso = Vector3.ZERO, UpperArmL = Vector3(.7, 0, 0), LowerArmL = Vector3(1.4, 0, 0),
 		HandL = Vector3(2.1, 0, 0), Hips = Vector3(0, -.8, 0), LegL = Vector3(.3, -1.6, 0), FootL = Vector3(.3, -2.2, 0)}
 	for slot: String in library.slots():
 		var mi: MeshInstance3D = character.part_node(slot)
@@ -508,6 +517,22 @@ func _build_ui() -> void:
 	right.add_child(_matching)
 	right.add_child(_button("Randomise", "Locked parts stay as they are", randomise))
 
+	right.add_child(_heading("Skin"))
+	_follow_head = _check("Match the head", "Bare skin on the body takes the colour of the head that is on.\nPick a swatch below to use another colour for the head and body.", true)
+	_follow_head.toggled.connect(func(on: bool) -> void: set_skin(Color(0, 0, 0, 0) if on else character.current_skin()))
+	right.add_child(_follow_head)
+	_swatches = HFlowContainer.new()
+	right.add_child(_swatches)
+	_picker = ColorPickerButton.new()
+	_picker.size_flags_horizontal = SIZE_EXPAND_FILL
+	_picker.edit_alpha = false
+	_picker.custom_minimum_size.y = 28
+	_picker.color_changed.connect(set_skin)
+	var any: Label = Label.new()
+	any.text = "Any colour"
+	any.custom_minimum_size.x = 100
+	right.add_child(_row([any, _picker]))
+
 	right.add_child(_heading("Preview"))
 	var walk: CheckBox = _check("Walk", "Moves every joint so you can check the seams")
 	walk.toggled.connect(func(on: bool) -> void:
@@ -577,6 +602,45 @@ func _slider(text: String, lo: float, hi: float, value: float, changed: Callable
 	return [_row([l, s, n]), s]
 
 
+## Colours all bare skin; a clear colour goes back to matching the head.
+func set_skin(colour: Color) -> void:
+	character.skin_colour = colour
+	_sync_skin()
+
+
+func _sync_skin() -> void:
+	_follow_head.set_pressed_no_signal(character.skin_colour.a == 0.0)
+	_picker.color = Color(character.current_skin(), 1.0)
+
+
+## The skin colours of the characters in the library, then a set of ready-made ones.
+func _build_swatches() -> void:
+	for c: Node in _swatches.get_children():
+		c.queue_free()
+	var shown: Dictionary = {}
+	for who: String in library.characters:
+		var own: Color = library.skin_colour_of(who)
+		if own.a > 0.0 and not shown.has(own.to_html(false)):
+			shown[own.to_html(false)] = who
+	for html: String in SKINS:
+		if not shown.has(html):
+			shown[html] = ""
+	for html: String in shown:
+		var b: Button = Button.new()
+		b.custom_minimum_size = Vector2(28, 28)
+		b.tooltip_text = "#" + html if shown[html] == "" else "#%s, from %s" % [html, shown[html]]
+		for state: String in ["normal", "hover", "pressed"]:
+			var box: StyleBoxFlat = StyleBoxFlat.new()
+			box.bg_color = Color(html)
+			box.set_corner_radius_all(4)
+			box.set_border_width_all(0 if state == "normal" else 2)
+			box.border_color = Color.WHITE
+			b.add_theme_stylebox_override(state, box)
+		b.pressed.connect(set_skin.bind(Color(html)))
+		_swatches.add_child(b)
+	_sync_skin()
+
+
 func _build_slots() -> void:
 	for c: Node in _slots_box.get_children():
 		c.queue_free()
@@ -596,7 +660,9 @@ func _build_slots() -> void:
 		o.add_item("(none)")
 		for c: String in library.names_with(slot):
 			o.add_item(c)
-		o.item_selected.connect(func(i: int) -> void: character.set_part(slot, "" if i == 0 else o.get_item_text(i)))
+		o.item_selected.connect(func(i: int) -> void:
+			character.set_part(slot, "" if i == 0 else o.get_item_text(i))
+			_sync_skin())
 		var k: CheckBox = _check("Lock", "Keep this part when randomising", locked.get(slot, false))
 		_pickers[slot] = o
 		_locks[slot] = k
@@ -606,6 +672,7 @@ func _build_slots() -> void:
 
 
 func _sync_pickers() -> void:
+	_sync_skin()
 	for slot: String in _pickers:
 		var o: OptionButton = _pickers[slot]
 		o.select(0)

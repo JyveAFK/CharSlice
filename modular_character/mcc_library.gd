@@ -10,7 +10,8 @@ const SKIN_META: StringName = &"skin"
 @export var bone_rests: Array[Transform3D] = []
 @export var skeleton_xform: Transform3D = Transform3D.IDENTITY
 @export var skin: Skin  ## every bone; only for parts cut before they had skins of their own
-## Character name -> {source, combine, mesh, texture, extra, materials, parts: {slot: path of the mesh}}.
+## Character name -> {source, combine, mesh, texture, extra, materials, head_only, skin_colour,
+## parts: {slot: path of the mesh}}. `skin_colour` is clear if no skin was found.
 ## `texture` is the image or material chosen for the atlas; `extra` holds the same for
 ## its other materials, by name. `materials` lists all their names, the atlas first.
 @export var characters: Dictionary = {}
@@ -23,6 +24,7 @@ const SKIN_META: StringName = &"skin"
 @export var taper: float = 0.0
 @export var outlines: Dictionary = {}
 @export var seams: Dictionary = {}
+@export var rig_from_head: bool = false  ## a Sidekick head came first; the first body replaces its skeleton
 
 var _rig: MCCRig
 var _stored: Dictionary = {}  ## image file and its date -> texture made from it
@@ -41,6 +43,7 @@ func rig() -> MCCRig:
 
 func set_rig(r: MCCRig) -> void:
 	_rig = r
+	rig_from_head = false
 	bone_names = r.names
 	bone_parents = r.parents
 	bone_rests = r.rests
@@ -68,6 +71,16 @@ func mesh(character: String, slot: String) -> Mesh:
 	if not characters.has(character) or not characters[character].parts.has(slot):
 		return null
 	return load(characters[character].parts[slot])
+
+
+## The colour of a character's bare skin; clear if it has none or was cut before this was noted.
+func skin_colour_of(character: String) -> Color:
+	return characters.get(character, {}).get("skin_colour", Color(0, 0, 0, 0))
+
+
+## True for Sidekick characters, which only supply a head and headgear.
+func is_head_only(character: String) -> bool:
+	return characters.get(character, {}).get("head_only", false)
 
 
 ## The bones that move a part. It is stored with the mesh, whose weights count along it.
@@ -103,16 +116,18 @@ func make_slicer() -> MCCSlicer:
 ## Looks for the edge loops these characters share. Returns true if the seams changed,
 ## in which case everything needs cutting again.
 func learn_seams(sources: Array) -> bool:
+	sources = sources.filter(func(s: MCCSource) -> bool: return not s.sidekick)
 	if sources.is_empty():
 		return false
-	if rig() == null:
+	var refit: bool = rig_from_head
+	if rig() == null or refit:
 		set_rig(sources[0].rig)
 	var before: int = _seam_key()
 	levels = {}
 	seams = MCCSeams.learn(make_slicer(), sources) if follow_loops else {}
 	levels = MCCColours.learn(make_slicer(), sources) if follow_colours else {}
 	outlines = MCCTaper.learn(make_slicer(), sources) if taper > 0.0 else {}
-	return before != _seam_key()
+	return refit or before != _seam_key()
 
 
 func _seam_key() -> int:
@@ -167,16 +182,30 @@ func dress(src: MCCSource, source_path: String) -> void:
 		var m: Material = src.materials[i]
 		var label: String = m.resource_name if m != null and m.resource_name != "" else "Material %d" % (i + 1)
 		var is_main: bool = i == main or _same_atlas(m, main_was)
+		if src.sidekick and (not m is BaseMaterial3D or m.albedo_texture == null):
+			is_main = true  # each piece has a blank material of its own
 		if i == main:
 			atlas = label
 		elif not is_main and not names.has(label):
 			names.append(label)
 		var choice: String = old.get("texture", "") if is_main else extra.get(label, "")
-		src.materials[i] = _store_material(m, source_path, choice, "%s_%x_%d" % [src.name, source_path.hash() & 0xffff, i], is_main)
+		if is_main and choice == "" and src.sidekick:
+			choice = _sidekick_texture()
+			src.borrowed_texture = choice
+		src.materials[i] = _store_material(m, source_path, choice, "%s_%x_%d" % [src.name, source_path.hash() & 0xffff, i], is_main and not src.sidekick)
 		if is_main and MCCColours.texture_of(src.materials[i]) == null:
 			src.bare = true
 	names.insert(0, atlas)
 	src.material_names = names
+
+
+## Sidekick files often name no texture, and one pack's atlas suits them all, so a new head
+## starts with the texture chosen for an earlier one.
+func _sidekick_texture() -> String:
+	for c: String in characters:
+		if is_head_only(c) and characters[c].get("texture", "") != "":
+			return characters[c].texture
+	return ""
 
 
 ## The library's entry for one mesh of one file, or {}.
@@ -191,6 +220,7 @@ func entry_for(mesh_name: String, source_path: String) -> Dictionary:
 func add(src: MCCSource, source_path: String, combine: bool) -> String:
 	if rig() == null:
 		set_rig(src.rig)
+		rig_from_head = src.sidekick
 	dress(src, source_path)
 	var slicer: MCCSlicer = make_slicer()
 	var key: String = src.name.validate_filename().replace(".", "_")
@@ -220,11 +250,14 @@ func add(src: MCCSource, source_path: String, combine: bool) -> String:
 			return "%s: couldn't write %s (%s)" % [key, path, error_string(err)]
 		ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE)
 		paths[slot] = path
-	characters[key] = {source = source_path, combine = combine, mesh = src.name, texture = old.get("texture", ""),
-		extra = old.get("extra", {}), materials = src.material_names, parts = paths}
+	characters[key] = {source = source_path, combine = combine, mesh = src.name,
+		texture = src.borrowed_texture if src.borrowed_texture != "" else old.get("texture", ""),
+		extra = old.get("extra", {}), materials = src.material_names, head_only = src.sidekick,
+		skin_colour = slicer.skin.get("colour", Color(0, 0, 0, 0)), parts = paths}
 	var missing: PackedStringArray = PackedStringArray()
-	for slot: String in slots():
-		if not paths.has(slot):
+	var wanted: PackedStringArray = PackedStringArray(["Head"]) if src.sidekick else slots()
+	for slot: String in wanted:
+		if not paths.has(slot) and slot != "Headgear":
 			missing.append(slot)
 	if not missing.is_empty():
 		return "%s: nothing found for %s" % [key, ", ".join(missing)]
