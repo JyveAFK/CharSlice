@@ -27,6 +27,7 @@ const SKIN_META: StringName = &"skin"
 @export var rig_from_head: bool = false  ## a Sidekick head came first; the first body replaces its skeleton
 
 var _rig: MCCRig
+var _rounded: Dictionary = {}  ## [mesh, amount] -> copy lit as if it were rounder
 var _stored: Dictionary = {}  ## image file and its date -> texture made from it
 
 
@@ -71,6 +72,16 @@ func mesh(character: String, slot: String) -> Mesh:
 	if not characters.has(character) or not characters[character].parts.has(slot):
 		return null
 	return load(characters[character].parts[slot])
+
+
+## The part itself, or a copy whose skin is shaded rounder, which suits detailed skin.
+func rounded(part: Mesh, amount: float) -> Mesh:
+	if amount <= 0.0 or part == null or not part.has_meta(MCCSkin.META) and not part.has_meta(MCCSkin.SORE):
+		return part
+	var key: Array = [part, amount]
+	if not _rounded.has(key):
+		_rounded[key] = MCCSkin.rounded_copy(part, amount)
+	return _rounded[key]
 
 
 ## The colour of a character's bare skin; clear if it has none or was cut before this was noted.

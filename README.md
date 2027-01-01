@@ -44,6 +44,26 @@ Skin is found by its colour: the one that covers the face and turns up on the bo
 scars, slime and very discoloured skin on mutants stay as they are. Parts cut with an older
 version don't change colour until you press **Re-cut everything**.
 
+### Skin materials
+
+Skin can take a whole material in place of a colour. Two to try are in
+`modular_character/skins/`: `zombie.tres` (blotches, veins, wet sores, black dead limbs) and
+`realistic.tres` (pores, flushed patches, freckles, soft light). There is no button for this in
+the builder yet, so set it from code or on the node in the inspector:
+
+    c.skin_material = load("res://modular_character/skins/zombie.tres")
+    c.skin_variation = randf() * 10.0  # other blotches for each character
+
+- Open a `.tres` to change it, for example `rot` and `wetness`, or `freckles` and `blood`.
+- The skin colour still counts: it tints the material.
+- Parts cut with an older version need **Re-cut everything** first.
+- No UV map is used. Each skin point stores where it sits on the resting character, and the
+  pattern is looked up there, so it runs across cuts and stays put when the character moves.
+  A material of your own can read the place from `CUSTOM0.xyz`; see `skin_common.gdshaderinc`.
+- Mutants' bruised limbs take the material too, though a plain skin colour leaves them alone.
+  Slime, eyes and paint keep their own look.
+- GLB files can't hold these shaders. Save a **Godot scene** instead.
+
 ## Your animations
 
 The first character you add supplies the skeleton all parts share. To use a different

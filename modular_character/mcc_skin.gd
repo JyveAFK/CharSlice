@@ -8,7 +8,14 @@ extends RefCounted
 
 const META: StringName = &"skin_shades"  ## on a mesh: surface -> how bright it is beside the skin colour
 const COLOUR: StringName = &"skin_colour"  ## on a mesh: the skin colour it was painted with
+const SORE: StringName = &"sore_skin"  ## on a mesh: its surfaces of discoloured skin, which keep their colour but can take a material
+const MAP_FORMAT: int = Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT \
+	| Mesh.ARRAY_CUSTOM_RGB_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT
+const SMALL_PATCH: int = 30    ## triangles; a larger patch that isn't bruised is taken for clothing
+const BRUISE: Color = Color("2e2d3f")  ## what the discoloured limbs of POLYGON mutants fade into
+const STAIN: Color = Color("714e13")   ## the ochre on their fingers and soles
 const SAME: float = 0.03      ## how far apart two samples of one patch may be
+const STEP: float = 0.25      ## how far apart two neighbouring patches of a fade may be
 const SHADE: float = 0.15     ## how far a shade may stray from a darker or lighter skin colour, as a share of it
 const SMALL: float = 0.05     ## shades covering less of the head than this are left alone
 const BARE: Array = ["HEAD", "NOSE", "EARL", "EARR"]  ## Sidekick pieces that are skin
@@ -67,6 +74,135 @@ static func shade_of(s: MCCSlicer, src: MCCSource, tri: PackedInt32Array, skin: 
 		if best < 0 or _gap(mean, skin.shades[i]) < _gap(mean, skin.shades[best]):
 			best = i
 	return best
+
+
+## Working triangles of discoloured skin: those that fade step by step from the skin into
+## a bruise. Clothing that happens to have a colour in between never gets that dark.
+static func sore(s: MCCSlicer, src: MCCSource, shades: PackedInt32Array, skin: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	if skin.is_empty() or src.sidekick:
+		return out
+	var colour: Dictionary = {}  # triangle on the way from skin to bruise -> its colour
+	var beside: Dictionary = {}  # welded point -> triangles
+	for t: int in s._tris.size():
+		var samples: Array[Color] = _samples(s, src, s._tris[t])
+		if samples.is_empty():
+			continue
+		if shades[t] >= 0 or _fades(samples[0], skin.shades):
+			colour[t] = samples[0]
+			for k: int in 3:
+				var w: int = s._weld[s._tris[t][k]]
+				if not beside.has(w):
+					beside[w] = PackedInt32Array()
+				beside[w].append(t)
+	var seen: Dictionary = {}
+	var plain: Array[PackedInt32Array] = []
+	for first: int in colour:
+		if shades[first] >= 0 or seen.has(first):
+			continue
+		var patch: PackedInt32Array = PackedInt32Array([first])
+		seen[first] = true
+		var dark: int = 0
+		var beside_skin: bool = false
+		var i: int = 0
+		while i < patch.size():
+			var t: int = patch[i]
+			i += 1
+			if _gap(colour[t], BRUISE) < 0.06:
+				dark += 1
+			for k: int in 3:
+				for o: int in beside[s._weld[s._tris[t][k]]]:
+					if shades[o] >= 0:
+						beside_skin = true
+					elif not seen.has(o) and _gap(colour[t], colour[o]) < STEP:
+						seen[o] = true
+						patch.append(o)
+		# Dark boots are one colour all over; a bruise has every step in between.
+		if dark >= patch.size() * 0.1 and dark <= patch.size() * 0.9:
+			for t: int in patch:
+				out[t] = true
+		elif beside_skin and patch.size() <= SMALL_PATCH:
+			plain.append(patch)
+	if out.is_empty():
+		return out
+	for patch: PackedInt32Array in plain:  # milder marks, only on a character that has bruises
+		for t: int in patch:
+			out[t] = true
+	for t: int in s._tris.size():
+		var samples: Array[Color] = _samples(s, src, s._tris[t])
+		if shades[t] < 0 and not samples.is_empty() and _gap(samples[0], STAIN) < SAME:
+			out[t] = true
+	return out
+
+
+static func _fades(c: Color, shades: Array[Color]) -> bool:
+	for from: Color in shades:
+		for i: int in 11:
+			if _gap(c, from.lerp(BRUISE, i * 0.1)) < 0.06:
+				return true
+	return false
+
+
+## Adds what a skin material needs to the arrays of a skin surface. CUSTOM0 is each point's
+## place on the resting character, which is the same on both sides of a cut and doesn't
+## change as the character moves, and how dark it was painted. CUSTOM1 is a normal rounded
+## over the whole skin (see rounded_copy).
+static func add_mapping(arr: Array, points: PackedInt32Array, rounded: PackedVector3Array, dark: PackedFloat32Array) -> void:
+	var place: PackedFloat32Array = PackedFloat32Array()
+	var turn: PackedFloat32Array = PackedFloat32Array()
+	for i: int in points.size():
+		var p: Vector3 = arr[Mesh.ARRAY_VERTEX][i]
+		var n: Vector3 = arr[Mesh.ARRAY_NORMAL][i]
+		var r: Vector3 = rounded[points[i]].normalized()
+		if r.dot(n) < 0.3:  # a cap, or too sharp an edge to round
+			r = n
+		place.append_array([p.x, p.y, p.z, dark[points[i]]])
+		turn.append_array([r.x, r.y, r.z])
+	arr[Mesh.ARRAY_CUSTOM0] = place
+	arr[Mesh.ARRAY_CUSTOM1] = turn
+
+
+## A part whose skin is lit as if it were rounder, by an amount from 0 to 1. Its shape stays.
+static func rounded_copy(from: Mesh, amount: float) -> ArrayMesh:
+	var out: ArrayMesh = ArrayMesh.new()
+	for s: int in from.get_surface_count():
+		var arr: Array = from.surface_get_arrays(s)
+		if arr[Mesh.ARRAY_CUSTOM1] != null:
+			var nrm: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+			var to: PackedFloat32Array = arr[Mesh.ARRAY_CUSTOM1]
+			for i: int in nrm.size():
+				nrm[i] = nrm[i].lerp(Vector3(to[i * 3], to[i * 3 + 1], to[i * 3 + 2]), amount).normalized()
+			arr[Mesh.ARRAY_NORMAL] = nrm
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, MAP_FORMAT if arr[Mesh.ARRAY_CUSTOM1] != null else 0)
+		out.surface_set_material(s, from.surface_get_material(s))
+	for key: StringName in from.get_meta_list():
+		out.set_meta(key, from.get_meta(key))
+	return out
+
+
+## [rounded normal, brightness beside the skin colour] per welded point, over all the skin.
+static func round_off(s: MCCSlicer, src: MCCSource, shades: PackedInt32Array, sores: Dictionary, skin: Dictionary) -> Array:
+	var rounded: PackedVector3Array = PackedVector3Array()
+	rounded.resize(s._weld_count)
+	var dark: PackedFloat32Array = PackedFloat32Array()
+	dark.resize(s._weld_count)
+	var total: PackedFloat32Array = dark.duplicate()
+	for t: int in s._tris.size():
+		if shades[t] < 0 and not sores.has(t):
+			continue
+		var tri: PackedInt32Array = s._tris[t]
+		var c: Color = skin.shades[shades[t]] if shades[t] >= 0 else _samples(s, src, tri)[0]
+		var n: Vector3 = (s._pos[tri[2]] - s._pos[tri[0]]).cross(s._pos[tri[1]] - s._pos[tri[0]]).normalized()
+		for k: int in 3:
+			var here: Vector3 = s._pos[tri[k]]
+			var wide: float = (s._pos[tri[(k + 1) % 3]] - here).angle_to(s._pos[tri[(k + 2) % 3]] - here)
+			var w: int = s._weld[tri[k]]
+			rounded[w] += n * wide  # the two caps of a cut cancel out
+			dark[w] += brightness_of(c, skin.colour) * wide
+			total[w] += wide
+	for w: int in dark.size():
+		dark[w] = dark[w] / total[w] if total[w] > 0.0 else 1.0
+	return [rounded, dark]
 
 
 static func _may_be_skin(src: MCCSource, tri: PackedInt32Array) -> bool:

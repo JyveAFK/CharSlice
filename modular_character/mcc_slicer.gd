@@ -13,6 +13,7 @@ extends RefCounted
 
 const RING_LIMIT: float = 0.045    ## metres; how far a mesh's own ring may stray from the seam
 const SNAP: float = 0.001          ## metres; vertices closer to a plane than this are moved onto it
+const SORE_SKIN: int = -2          ## in place of a shade, for discoloured skin
 const PARTS: Array = ["Head", "Headgear", "Torso", "UpperArmL", "UpperArmR", "LowerArmL", "LowerArmR",
 	"HandL", "HandR", "Hips", "LegL", "LegR", "FootL", "FootR"]
 
@@ -1228,13 +1229,18 @@ func _build(src: MCCSource) -> Dictionary:
 			if a == b or (a != null and b != null and a.resource_path != "" and a.resource_path == b.resource_path):
 				same[i] = j
 				break
+	var shade_at: PackedInt32Array = PackedInt32Array()
+	for tri: PackedInt32Array in _tris:
+		shade_at.append(MCCSkin.shade_of(self, src, tri, skin))
+	var sores: Dictionary = MCCSkin.sore(self, src, shade_at, skin)
+	var smooth: Array = MCCSkin.round_off(self, src, shade_at, sores, skin)
 	for part: int in PARTS.size():
 		if src.sidekick and not PARTS[part] in ["Head", "Headgear"]:
 			continue  # the trimmings of the neck
-		var by_surf: Dictionary = {}  # [material, shade of skin or -1] -> triangles
+		var by_surf: Dictionary = {}  # [material, shade of skin, or -1, or SORE_SKIN] -> triangles
 		for t: int in _tris.size():
 			if _part[t] == part:
-				var s: Vector2i = Vector2i(same[_tris[t][3]], MCCSkin.shade_of(self, src, _tris[t], skin))
+				var s: Vector2i = Vector2i(same[_tris[t][3]], SORE_SKIN if sores.has(t) else shade_at[t])
 				if not by_surf.has(s):
 					by_surf[s] = PackedInt32Array()
 				by_surf[s].append(t)
@@ -1247,14 +1253,17 @@ func _build(src: MCCSource) -> Dictionary:
 			slot_of[used[i]] = i
 		var count: int = 0
 		var shades: Dictionary = {}
+		var sore: PackedInt32Array = PackedInt32Array()
 		for s: Vector2i in by_surf:
 			var remap: Dictionary = {}
 			var a: Dictionary = _blank()
+			var points: PackedInt32Array = PackedInt32Array()
 			for t: int in by_surf[s]:
 				for k: int in 3:
 					var v: int = _tris[t][k]
 					if not remap.has(v):
 						remap[v] = remap.size()
+						points.append(_weld[v])
 						a.v.append(_pos[v])
 						a.n.append(_nrm[v])
 						a.u.append(_uv[v])
@@ -1265,7 +1274,9 @@ func _build(src: MCCSource) -> Dictionary:
 							a.b.append(slot_of[_bone[j]] if on else 0)
 							a.w.append(_wt[j] if on else 0.0)
 					a.i.append(remap[v])
-			_add_surface(mesh, a, src, src.materials[s.x])
+			_add_surface(mesh, a, src, src.materials[s.x], [] if s.y == -1 else [points] + smooth)
+			if s.y == SORE_SKIN:
+				sore.append(mesh.get_surface_count() - 1)
 			if s.y >= 0:
 				shades[mesh.get_surface_count() - 1] = MCCSkin.brightness_of(skin.shades[s.y], skin.colour)
 			count += floori(a.i.size() / 3.0)
@@ -1273,6 +1284,8 @@ func _build(src: MCCSource) -> Dictionary:
 		if not shades.is_empty():
 			mesh.set_meta(MCCSkin.META, shades)
 			mesh.set_meta(MCCSkin.COLOUR, skin.colour)
+		if not sore.is_empty():
+			mesh.set_meta(MCCSkin.SORE, sore)
 		out[PARTS[part]] = {mesh = mesh, tris = count, loops = _cap_count.get(part, 0)}
 	return out
 
@@ -1303,7 +1316,7 @@ static func _blank() -> Dictionary:
 		c = PackedColorArray(), b = PackedInt32Array(), w = PackedFloat32Array(), i = PackedInt32Array()}
 
 
-static func _add_surface(mesh: ArrayMesh, a: Dictionary, src: MCCSource, mat: Material) -> void:
+static func _add_surface(mesh: ArrayMesh, a: Dictionary, src: MCCSource, mat: Material, skin_map: Array) -> void:
 	var arr: Array = []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = a.v
@@ -1320,6 +1333,10 @@ static func _add_surface(mesh: ArrayMesh, a: Dictionary, src: MCCSource, mat: Ma
 		var st: SurfaceTool = SurfaceTool.new()
 		st.create_from_arrays(arr)
 		st.generate_tangents()
-		arr = st.commit_to_arrays()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		arr[Mesh.ARRAY_TANGENT] = st.commit_to_arrays()[Mesh.ARRAY_TANGENT]
+	var flags: int = 0
+	if not skin_map.is_empty():
+		MCCSkin.add_mapping(arr, skin_map[0], skin_map[1], skin_map[2])
+		flags = MCCSkin.MAP_FORMAT
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
