@@ -13,7 +13,7 @@ extends RefCounted
 
 const RING_LIMIT: float = 0.045    ## metres; how far a mesh's own ring may stray from the seam
 const SNAP: float = 0.001          ## metres; vertices closer to a plane than this are moved onto it
-const PARTS: Array = ["Head", "Torso", "UpperArmL", "UpperArmR", "LowerArmL", "LowerArmR",
+const PARTS: Array = ["Head", "Headgear", "Torso", "UpperArmL", "UpperArmR", "LowerArmL", "LowerArmR",
 	"HandL", "HandR", "Hips", "LegL", "LegR", "FootL", "FootR"]
 
 ## How far each cut sits from its joint, as a fraction of the bone it slides along.
@@ -28,6 +28,7 @@ var levels: Dictionary = {}             ## from MCCColours.learn(); joints cut w
 var taper: float = 0.0             ## 0 to 1; how far rims are brought to the shared outlines
 var outlines: Dictionary = {}           ## from MCCTaper.learn()
 var images: Dictionary = {}             ## texture -> its Image, kept while cutting
+var skin: Dictionary = {}               ## from MCCSkin.learn(), for the character being cut
 var rim_match: float = 0.02        ## metres; rims this close to the seam are moved onto it
 
 # working copy of the mesh
@@ -233,13 +234,15 @@ func prepare(src: MCCSource) -> void:
 		if _weld[a] == _weld[b] or _weld[b] == _weld[c] or _weld[a] == _weld[c]:
 			continue
 		_tris.append(PackedInt32Array([a, b, c, src.tri_surf[i]]))
-		_part.append(PARTS.find("Torso"))
+		# Cuts start from the torso, so headgear set apart here is never cut.
+		_part.append(PARTS.find("Headgear" if src.pieces[src.tri_surf[i]] in MCCSource.SIDEKICK_GEAR else "Torso"))
 
 
 ## Returns {part name: {mesh: ArrayMesh, tris: int, loops: int}}. Each mesh carries its own
 ## skin (see MCCLibrary.skin_of), which lists only the bones that move that part.
 func slice(src: MCCSource) -> Dictionary:
 	prepare(src)
+	skin = MCCSkin.learn(self, src)
 	var list: Array[Cut] = cuts()
 	var rings: Dictionary = slide_clothing(src)
 	if taper > 0.0:
@@ -300,6 +303,8 @@ func _fit_to_reference(src: MCCSource) -> void:
 		if owner < 0:
 			owner = rig.bone_of["hips"]
 		target.append(b if same else _target_bone(rig, b, owner))
+		if src.sidekick and not same:  # a head alone moves as one piece, so the face keeps its shape
+			owner = rig.bone_of["head"]
 		xf.append(Transform3D.IDENTITY if same else warp[owner])
 	for v: int in _pos.size():
 		var p: Vector3 = Vector3.ZERO
@@ -361,6 +366,8 @@ func _warps(rig: MCCRig) -> Dictionary:
 	var out: Dictionary = {}
 	var turn: Dictionary = {}
 	var facing: Basis = _facing(ref) * _facing(rig).inverse()
+	if facing.get_euler().length() < 0.15:  # hips that sit a little askew, not another heading
+		facing = Basis.IDENTITY
 	var order: Array = rig.role_of.keys()
 	order.sort_custom(func(x: int, y: int) -> bool: return rig._depth(x) < rig._depth(y))
 	for b: int in order:
@@ -1211,11 +1218,23 @@ func _add_cap(part: int, normal: Vector3, pts: PackedVector3Array, ids: PackedIn
 
 func _build(src: MCCSource) -> Dictionary:
 	var out: Dictionary = {}
+	# Meshes that share a material become one surface.
+	var same: PackedInt32Array = PackedInt32Array()
+	for i: int in src.materials.size():
+		same.append(i)
+		for j: int in i:
+			var a: Material = src.materials[i]
+			var b: Material = src.materials[j]
+			if a == b or (a != null and b != null and a.resource_path != "" and a.resource_path == b.resource_path):
+				same[i] = j
+				break
 	for part: int in PARTS.size():
-		var by_surf: Dictionary = {}
+		if src.sidekick and not PARTS[part] in ["Head", "Headgear"]:
+			continue  # the trimmings of the neck
+		var by_surf: Dictionary = {}  # [material, shade of skin or -1] -> triangles
 		for t: int in _tris.size():
 			if _part[t] == part:
-				var s: int = _tris[t][3]
+				var s: Vector2i = Vector2i(same[_tris[t][3]], MCCSkin.shade_of(self, src, _tris[t], skin))
 				if not by_surf.has(s):
 					by_surf[s] = PackedInt32Array()
 				by_surf[s].append(t)
@@ -1227,7 +1246,8 @@ func _build(src: MCCSource) -> Dictionary:
 		for i: int in used.size():
 			slot_of[used[i]] = i
 		var count: int = 0
-		for s: int in by_surf:
+		var shades: Dictionary = {}
+		for s: Vector2i in by_surf:
 			var remap: Dictionary = {}
 			var a: Dictionary = _blank()
 			for t: int in by_surf[s]:
@@ -1245,9 +1265,14 @@ func _build(src: MCCSource) -> Dictionary:
 							a.b.append(slot_of[_bone[j]] if on else 0)
 							a.w.append(_wt[j] if on else 0.0)
 					a.i.append(remap[v])
-			_add_surface(mesh, a, src, src.materials[s])
+			_add_surface(mesh, a, src, src.materials[s.x])
+			if s.y >= 0:
+				shades[mesh.get_surface_count() - 1] = MCCSkin.brightness_of(skin.shades[s.y], skin.colour)
 			count += floori(a.i.size() / 3.0)
 		mesh.set_meta(MCCLibrary.SKIN_META, ref.make_skin(used))
+		if not shades.is_empty():
+			mesh.set_meta(MCCSkin.META, shades)
+			mesh.set_meta(MCCSkin.COLOUR, skin.colour)
 		out[PARTS[part]] = {mesh = mesh, tris = count, loops = _cap_count.get(part, 0)}
 	return out
 

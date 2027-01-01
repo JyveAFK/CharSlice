@@ -18,7 +18,15 @@ extends Node3D
 		parts = v
 		rebuild()
 
+## Colour for all bare skin, head included. Leave it clear (alpha 0) to give the body the
+## skin colour of whichever head is on.
+@export var skin_colour: Color = Color(0, 0, 0, 0):
+	set(v):
+		skin_colour = v
+		_paint_skin()
+
 var skeleton: Skeleton3D
+var _paints: Dictionary = {}  ## [material, colour] -> the material in that colour
 var _meshes: Dictionary = {}
 
 
@@ -40,6 +48,7 @@ func rebuild() -> void:
 		_meshes[slot] = mi
 		if parts.has(slot):
 			_wear(mi, library.mesh(parts[slot], slot))
+	_paint_skin()
 
 
 ## Pass "" as the character to leave the slot empty.
@@ -50,12 +59,46 @@ func set_part(slot: String, character: String) -> void:
 		parts[slot] = character
 	if _meshes.has(slot):
 		_wear(_meshes[slot], library.mesh(character, slot))
+		_paint_skin()
 
 
 ## A mesh and its skin belong together: the mesh's weights count along that skin's bones.
 func _wear(mi: MeshInstance3D, mesh: Mesh) -> void:
 	mi.mesh = mesh
 	mi.skin = library.skin_of(mesh)
+
+
+## The colour the skin has now: the chosen one, or else the head's. Clear if neither is known.
+func current_skin() -> Color:
+	if skin_colour.a > 0.0 or library == null:
+		return skin_colour
+	return library.skin_colour_of(parts.get("Head", ""))
+
+
+func _paint_skin() -> void:
+	var to: Color = current_skin()
+	for mi: MeshInstance3D in _meshes.values():
+		for s: int in mi.get_surface_override_material_count():
+			mi.set_surface_override_material(s, null)  # may belong to the part worn before
+		if mi.mesh == null or not mi.mesh.has_meta(MCCSkin.META):
+			continue
+		var shades: Dictionary = mi.mesh.get_meta(MCCSkin.META)
+		if to.a == 0.0 or to.is_equal_approx(mi.mesh.get_meta(MCCSkin.COLOUR)):
+			continue
+		for s: int in shades:
+			mi.set_surface_override_material(s, _paint(mi.mesh.surface_get_material(s), MCCSkin.tinted(to, shades[s])))
+
+
+func _paint(from: Material, colour: Color) -> Material:
+	var key: Array = [from, colour]
+	if not _paints.has(key):
+		if _paints.size() > 64:  # dragging in a colour picker makes many
+			_paints.clear()
+		var m: BaseMaterial3D = from.duplicate() if from is BaseMaterial3D else StandardMaterial3D.new()
+		m.albedo_texture = null
+		m.albedo_color = colour
+		_paints[key] = m
+	return _paints[key]
 
 
 func part_node(slot: String) -> MeshInstance3D:
@@ -70,6 +113,10 @@ func randomize_parts(rng: RandomNumberGenerator = null, matching: bool = true, l
 		rng.randomize()
 	for slot: String in library.slots():
 		if slot in locked:
+			continue
+		if slot == "Headgear":  # its own head's or none, since others may have a hat already
+			var head: String = parts.get("Head", "")
+			set_part(slot, head if library.names_with(slot).has(head) and rng.randf() < 0.5 else "")
 			continue
 		var options: PackedStringArray = library.names_with(slot)
 		if options.is_empty():
@@ -96,6 +143,8 @@ func to_plain_scene(scene_name: String, list_all_bones: bool = false) -> Node3D:
 		mi.name = slot
 		mi.mesh = _meshes[slot].mesh
 		mi.skin = _meshes[slot].skin
+		for s: int in _meshes[slot].get_surface_override_material_count():
+			mi.set_surface_override_material(s, _meshes[slot].get_surface_override_material(s))
 		if list_all_bones:
 			mi.skin = library.rig().with_all_bones(mi.skin)
 			list_all_bones = false
