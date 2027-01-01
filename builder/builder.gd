@@ -11,6 +11,9 @@ const SLOT_LABELS: Dictionary = {Head = "Head", Headgear = "Headgear", Torso = "
 const SKINS: Array = ["ffdbb0", "e8b894", "c7986a", "a8754f", "906850", "6b4630", "45291d", "9aa3a8",
 	"8fbf5a", "4f7a45", "5f9ea8", "4a6fb0", "362d55", "7a4fa0", "b04848", "d8d4c8"]
 
+const SKIN_FOLDER: String = "res://modular_character/skins"
+const UV2_CHECK: String = "res://modular_character/skins/uv2_check.gdshader"
+
 var library: MCCLibrary
 var character: ModularCharacter
 var busy: bool = false
@@ -39,6 +42,10 @@ var _sliders: Dictionary = {}
 var _swatches: HFlowContainer
 var _picker: ColorPickerButton
 var _follow_head: CheckBox
+var _skin_type: OptionButton
+var _blotches: Button
+var _uv2: CheckBox
+var _show_uv2: CheckBox
 var _name: LineEdit
 var _pivot: Node3D
 var _camera: Camera3D
@@ -88,7 +95,7 @@ func add_files(files: PackedStringArray) -> void:
 	await _cut(old + fresh if changed else fresh, notes)
 	busy = false
 	refresh(first or changed)
-	say("Added %d. %s\n%s" % [fresh.size(), library.seam_report(), "\n".join(notes)])
+	say("Added %d. %s %s\n%s" % [fresh.size(), library.seam_report(), library.uv2_report(), "\n".join(notes)])
 
 
 ## Reads every source file again and cuts it with the current settings.
@@ -99,6 +106,7 @@ func recut() -> void:
 	library.split_feet = _feet.button_pressed
 	library.follow_loops = _loops.button_pressed
 	library.follow_colours = _colours.button_pressed
+	library.make_uv2 = _uv2.button_pressed
 	library.rim_match = _rim.value * 0.01
 	library.taper = _taper.value
 	for k: String in _sliders:
@@ -110,7 +118,7 @@ func recut() -> void:
 	await _cut(all, notes)
 	busy = false
 	refresh(true)
-	say("Cuts updated. %s\n%s" % [library.seam_report(), "\n".join(notes)])
+	say("Cuts updated. %s %s\n%s" % [library.seam_report(), library.uv2_report(), "\n".join(notes)])
 
 
 func _show(text: String) -> void:
@@ -249,6 +257,7 @@ func randomise() -> void:
 		if _locks[slot].button_pressed:
 			locked.append(slot)
 	character.randomize_parts(null, _matching.button_pressed, locked)
+	character.skin_variation = randf() * 10.0
 	_sync_pickers()
 
 
@@ -272,6 +281,7 @@ func refresh(rebuild: bool) -> void:
 	_build_swatches()
 	_apply_spread()
 	_place_dots()
+	_check_uv2()
 
 
 # --- saving --------------------------------------------------------------------
@@ -286,14 +296,18 @@ func save_scene(path: String) -> void:
 
 
 func export_glb(path: String) -> void:
+	var material: Material = character.skin_material
+	character.skin_material = null  # a GLB can't hold its shader
 	var root: Node3D = character.to_plain_scene(path.get_file().get_basename(), true)
+	character.skin_material = material
 	var doc: GLTFDocument = GLTFDocument.new()
 	var state: GLTFState = GLTFState.new()
 	var err: Error = doc.append_from_scene(root, state)
 	if err == OK:
 		err = doc.write_to_filesystem(state, path)
 	root.free()
-	say("Saved %s" % path if err == OK else "Couldn't export: %s" % error_string(err))
+	var note: String = "" if material == null else ". GLB files can't hold skin materials, so the skin has its plain colour. Save a Godot scene to keep it."
+	say("Saved %s%s" % [path, note] if err == OK else "Couldn't export: %s" % error_string(err))
 
 
 # --- preview -------------------------------------------------------------------
@@ -455,7 +469,7 @@ func _build_ui() -> void:
 		func() -> void: _ask(FileDialog.FILE_MODE_OPEN_FILE, ["*.fbx,*.glb,*.gltf,*.tscn,*.scn;Characters"], set_reference)))
 	_log = Label.new()
 	_log.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_log.custom_minimum_size.y = 110
+	_log.custom_minimum_size.y = 165
 	_log.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_log.clip_text = true
 	left.add_child(_log)
@@ -518,6 +532,24 @@ func _build_ui() -> void:
 	right.add_child(_button("Randomise", "Locked parts stay as they are", randomise))
 
 	right.add_child(_heading("Skin"))
+	_skin_type = OptionButton.new()
+	_skin_type.size_flags_horizontal = SIZE_EXPAND_FILL
+	_skin_type.tooltip_text = "What bare skin is made of. Materials saved in modular_character/skins are listed here."
+	_skin_type.add_item("Painted")
+	_skin_type.set_item_metadata(0, "")
+	for f: String in ResourceLoader.list_directory(SKIN_FOLDER):
+		if f.get_extension() == "tres":
+			_skin_type.add_item(f.get_basename().capitalize())
+			_skin_type.set_item_metadata(-1, SKIN_FOLDER.path_join(f))
+	_skin_type.item_selected.connect(func(i: int) -> void: set_skin_type(_skin_type.get_item_metadata(i)))
+	var type: Label = Label.new()
+	type.text = "Type"
+	type.custom_minimum_size.x = 100
+	right.add_child(_row([type, _skin_type]))
+	_blotches = _button("Move the blotches", "Puts the marks on a zombie or realistic skin in other places", func() -> void:
+		character.skin_variation = randf() * 10.0)
+	_blotches.disabled = true
+	right.add_child(_blotches)
 	_follow_head = _check("Match the head", "Bare skin on the body takes the colour of the head that is on.\nPick a swatch below to use another colour for the head and body.", true)
 	_follow_head.toggled.connect(func(on: bool) -> void: set_skin(Color(0, 0, 0, 0) if on else character.current_skin()))
 	right.add_child(_follow_head)
@@ -543,6 +575,9 @@ func _build_ui() -> void:
 	var dots: CheckBox = _check("Show shared loops", "Yellow dots mark the points your characters have in common")
 	dots.toggled.connect(func(on: bool) -> void: _dots.visible = on)
 	right.add_child(dots)
+	_show_uv2 = _check("Show second UV map", "Paints every part with squares laid out by its second UV map (UV2).\nParts without one are grey.")
+	_show_uv2.toggled.connect(func(_on: bool) -> void: _check_uv2())
+	right.add_child(_show_uv2)
 	right.add_child(_slider("Pull apart", 0.0, 1.0, 0.0, func(v: float) -> void:
 		spread = v
 		_apply_spread())[0])
@@ -566,6 +601,8 @@ func _build_ui() -> void:
 		right.add_child(s[0])
 	_feet = _check("Separate feet", "Also cut at the ankles", library.split_feet)
 	right.add_child(_feet)
+	_uv2 = _check("Unwrap a second UV map", "Gives a new UV2 to characters that have none, or one that overlaps or runs off the square.\nUsable ones are kept. Takes effect with Re-cut everything.", library.make_uv2)
+	right.add_child(_uv2)
 	right.add_child(_button("Re-cut everything", "Cut every character again with these settings", recut))
 
 	right.add_child(_heading("Save"))
@@ -606,6 +643,25 @@ func _slider(text: String, lo: float, hi: float, value: float, changed: Callable
 func set_skin(colour: Color) -> void:
 	character.skin_colour = colour
 	_sync_skin()
+
+
+## Gives bare skin the material in this file, or its painted look for "".
+func set_skin_type(path: String) -> void:
+	character.skin_material = null if path == "" else load(path) as Material
+	_blotches.disabled = character.skin_material == null
+	if path != "" and character.skin_is_outdated():
+		say("Some of these parts were cut with an older version. Press Re-cut everything to give them this skin.")
+
+
+func _check_uv2() -> void:
+	var m: ShaderMaterial = null
+	if _show_uv2.button_pressed:
+		m = ShaderMaterial.new()
+		m.shader = load(UV2_CHECK)
+	for slot: String in library.slots():
+		var mi: MeshInstance3D = character.part_node(slot)
+		if mi != null:
+			mi.material_override = m
 
 
 func _sync_skin() -> void:

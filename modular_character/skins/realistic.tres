@@ -1,0 +1,17 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://modular_character/skins/realistic.gdshader" id="1_70l07"]
+[ext_resource type="ImageTexture3D" path="res://modular_character/skins/skin_noise.res" id="2_hb250"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_70l07")
+shader_parameter/noise = ExtResource("2_hb250")
+shader_parameter/tint = Color(0.78, 0.6, 0.42, 1)
+shader_parameter/rounding = 0.8
+shader_parameter/variation = 0.0
+shader_parameter/blood = 0.4
+shader_parameter/freckles = 0.35
+shader_parameter/pores = 0.8
+shader_parameter/glow = 0.35
+shader_parameter/oil = 0.45
