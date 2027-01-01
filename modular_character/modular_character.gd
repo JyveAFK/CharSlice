@@ -115,6 +115,16 @@ func _paint_skin() -> void:
 			mi.set_surface_override_material(s, _paint(mi.mesh.surface_get_material(s), MCCSkin.tinted(to, shades[s])))
 
 
+## True if a part that is on was cut before skin could take a material.
+func skin_is_outdated() -> bool:
+	for mi: MeshInstance3D in _meshes.values():
+		if mi.mesh != null:
+			for s: int in mi.mesh.get_meta(MCCSkin.META, {}):
+				if not mi.mesh.surface_get_format(s) & Mesh.ARRAY_FORMAT_CUSTOM0:
+					return true
+	return false
+
+
 func _paint(from: Material, colour: Color) -> Material:
 	var key: Array = [from, colour]
 	if not _paints.has(key):

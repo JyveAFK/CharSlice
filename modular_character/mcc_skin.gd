@@ -130,9 +130,23 @@ static func sore(s: MCCSlicer, src: MCCSource, shades: PackedInt32Array, skin: D
 			out[t] = true
 	for t: int in s._tris.size():
 		var samples: Array[Color] = _samples(s, src, s._tris[t])
-		if shades[t] < 0 and not samples.is_empty() and _gap(samples[0], STAIN) < SAME:
+		if shades[t] >= 0 or samples.is_empty():
+			continue
+		if _gap(samples[0], STAIN) < SAME or _on_limb(s, s._tris[t][0]) \
+				and samples.any(func(c: Color) -> bool: return _fades(c, [STAIN])):
 			out[t] = true
 	return out
+
+
+static func _on_limb(s: MCCSlicer, v: int) -> bool:
+	for role: String in ["lowerarm_l", "lowerarm_r", "foot_l", "foot_r"]:
+		var w: float = 0.0
+		for k: int in range(v * 4, v * 4 + 4):
+			if s.ref.is_under(s._bone[k], s.ref.bone_of[role]):
+				w += s._wt[k]
+		if w > 0.5:
+			return true
+	return false
 
 
 static func _fades(c: Color, shades: Array[Color]) -> bool:

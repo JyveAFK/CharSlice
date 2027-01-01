@@ -11,14 +11,16 @@ const SKIN_META: StringName = &"skin"
 @export var skeleton_xform: Transform3D = Transform3D.IDENTITY
 @export var skin: Skin  ## every bone; only for parts cut before they had skins of their own
 ## Character name -> {source, combine, mesh, texture, extra, materials, head_only, skin_colour,
-## parts: {slot: path of the mesh}}. `skin_colour` is clear if no skin was found.
+## uv2, parts: {slot: path of the mesh}}. `skin_colour` is clear if no skin was found.
 ## `texture` is the image or material chosen for the atlas; `extra` holds the same for
 ## its other materials, by name. `materials` lists all their names, the atlas first.
+## `uv2` is "own" or "made" if it has a usable second UV map, or else what is wrong.
 @export var characters: Dictionary = {}
 @export var offsets: Dictionary = {}
 @export var split_feet: bool = false
 @export var follow_loops: bool = true
 @export var follow_colours: bool = true
+@export var make_uv2: bool = false  ## give characters without a usable second UV map a new one
 @export var levels: Dictionary = {}
 @export var rim_match: float = 0.02
 @export var taper: float = 0.0
@@ -177,12 +179,34 @@ func seam_report() -> String:
 	return out
 
 
+## One line on the second UV maps, or "" when they weren't asked for.
+func uv2_report() -> String:
+	if not make_uv2:
+		return ""
+	var made: int = 0
+	var own: int = 0
+	var failed: PackedStringArray = PackedStringArray()
+	for c: String in characters:
+		match characters[c].get("uv2", ""):
+			"made":
+				made += 1
+			"own":
+				own += 1
+			_:
+				failed.append(c)
+	var out: String = "Second UV map: made for %d, already fine on %d." % [made, own]
+	return out if failed.is_empty() else out + " None for %s." % ", ".join(failed)
+
+
 ## Gives a character the materials it will be saved with. Do this before learn_seams(),
 ## which reads their colours.
 func dress(src: MCCSource, source_path: String) -> void:
 	if src.dressed:
 		return
 	src.dressed = true
+	if make_uv2:
+		var fault: String = MCCUnwrap.fault(src)
+		src.uv2_state = "own" if fault == "" else ("made" if MCCUnwrap.make(src) else fault)
 	var old: Dictionary = entry_for(src.name, source_path)
 	var extra: Dictionary = old.get("extra", {})
 	var main: int = _main_material(src)
@@ -261,7 +285,8 @@ func add(src: MCCSource, source_path: String, combine: bool) -> String:
 			return "%s: couldn't write %s (%s)" % [key, path, error_string(err)]
 		ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE)
 		paths[slot] = path
-	characters[key] = {source = source_path, combine = combine, mesh = src.name,
+	_rounded.clear()
+	characters[key] = {uv2 = src.uv2_state, source = source_path, combine = combine, mesh = src.name,
 		texture = src.borrowed_texture if src.borrowed_texture != "" else old.get("texture", ""),
 		extra = old.get("extra", {}), materials = src.material_names, head_only = src.sidekick,
 		skin_colour = slicer.skin.get("colour", Color(0, 0, 0, 0)), parts = paths}

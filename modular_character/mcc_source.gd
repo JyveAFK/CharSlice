@@ -18,6 +18,7 @@ var materials: Array[Material] = []
 var pieces: PackedStringArray = PackedStringArray()  ## per surface: Sidekick piece code such as "HEAD", or ""
 var sidekick: bool = false         ## a Synty Sidekick character, of which only the head is read
 var borrowed_texture: String = ""  ## taken from another Sidekick head in the library
+var uv2_state: String = ""         ## see MCCLibrary.characters
 var has_uv2: bool = false
 var has_col: bool = false
 var dressed: bool = false          ## its materials are the ones it will be saved with

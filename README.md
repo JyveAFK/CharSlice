@@ -46,10 +46,15 @@ version don't change colour until you press **Re-cut everything**.
 
 ### Skin materials
 
-Skin can take a whole material in place of a colour. Two to try are in
-`modular_character/skins/`: `zombie.tres` (blotches, veins, wet sores, black dead limbs) and
-`realistic.tres` (pores, flushed patches, freckles, soft light). There is no button for this in
-the builder yet, so set it from code or on the node in the inspector:
+Skin can take a whole material in place of a colour. Choose it under **Type**:
+
+- **Painted** is the flat colour the characters come with.
+- **Zombie** has blotches, veins, wet sores and black dead limbs.
+- **Realistic** has pores, flushed patches, freckles and softer light.
+
+**Move the blotches** puts the marks in other places, and **Randomise** does so too. Any
+material (`.tres`) you save in `modular_character/skins/` is listed as well, from the next start.
+In a game, set it from code:
 
     c.skin_material = load("res://modular_character/skins/zombie.tres")
     c.skin_variation = randf() * 10.0  # other blotches for each character
@@ -57,12 +62,28 @@ the builder yet, so set it from code or on the node in the inspector:
 - Open a `.tres` to change it, for example `rot` and `wetness`, or `freckles` and `blood`.
 - The skin colour still counts: it tints the material.
 - Parts cut with an older version need **Re-cut everything** first.
-- No UV map is used. Each skin point stores where it sits on the resting character, and the
+- These two use no UV map. Each skin point stores where it sits on the resting character, and the
   pattern is looked up there, so it runs across cuts and stays put when the character moves.
   A material of your own can read the place from `CUSTOM0.xyz`; see `skin_common.gdshaderinc`.
 - Mutants' bruised limbs take the material too, though a plain skin colour leaves them alone.
   Slime, eyes and paint keep their own look.
-- GLB files can't hold these shaders. Save a **Godot scene** instead.
+- GLB files can't hold these shaders, so a GLB gets the plain skin colour. Save a **Godot scene**
+  to keep the material.
+
+## Second UV map
+
+Polygon characters take their colours from small patches of one texture, so their first UV map
+can't hold a painted or baked texture of their own. For that, tick **Unwrap a second UV map**
+under Cuts and press **Re-cut everything**. Characters with no second map (UV2), or with one
+that overlaps, leaves parts out or runs off the square, get a new one. Usable ones are kept.
+
+- **Show second UV map** under Preview draws a chequerboard with it. Grey means there is none.
+- The map is made for the whole character before it is cut, so one texture covers all the parts
+  that came from that character. Parts from two characters need a texture each.
+- Cutting again makes the map again. It only changes if the source file does, or the version of
+  Godot, so keep a copy of `library/` once you have painted for it.
+- It needs the Godot editor, or a project run from it. An exported game can't make one.
+- The zombie and realistic skins don't need it.
 
 ## Your animations
 
