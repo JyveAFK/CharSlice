@@ -67,8 +67,12 @@ In a game, set it from code:
   A material of your own can read the place from `CUSTOM0.xyz`; see `skin_common.gdshaderinc`.
 - Mutants' bruised limbs take the material too, though a plain skin colour leaves them alone.
   Slime, eyes and paint keep their own look.
-- GLB files can't hold these shaders, so a GLB gets the plain skin colour. Save a **Godot scene**
-  to keep the material.
+- GLB files can't hold these shaders, so **GLB** bakes the skin into colour, bump and roughness
+  textures made for that one character. **GLB skin** sets how wide they are: 2048 pixels makes a
+  file of about 17 MB, 1024 about 5 MB. The baked skin looks nearly the same, but light no
+  longer bleeds red into the shade of a realistic one. A **Godot scene** keeps the live material.
+- A shader of your own is baked the same way if it has a plain `fragment()` function. If it
+  can't be, the GLB gets the painted skin and a message says so.
 
 ## Second UV map
 

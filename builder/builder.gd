@@ -46,6 +46,7 @@ var _skin_type: OptionButton
 var _blotches: Button
 var _uv2: CheckBox
 var _show_uv2: CheckBox
+var _glb_size: OptionButton
 var _name: LineEdit
 var _pivot: Node3D
 var _camera: Camera3D
@@ -296,17 +297,30 @@ func save_scene(path: String) -> void:
 
 
 func export_glb(path: String) -> void:
-	var material: Material = character.skin_material
-	character.skin_material = null  # a GLB can't hold its shader
+	if busy:
+		return
+	busy = true
+	var note: String = ""
 	var root: Node3D = character.to_plain_scene(path.get_file().get_basename(), true)
-	character.skin_material = material
+	if character.skin_material is ShaderMaterial:  # a GLB can't hold its shader, but can hold pictures of it
+		await _show("Baking the skin into textures")
+		if await MCCBake.bake(root, self, _glb_size.get_selected_id()):
+			note = ", with the skin baked into textures"
+		else:
+			note = ". This skin material couldn't be baked, so the skin has its plain colour."
+			var material: Material = character.skin_material
+			character.skin_material = null
+			root.free()
+			root = character.to_plain_scene(path.get_file().get_basename(), true)
+			character.skin_material = material
+	MCCBake.tidy(root)
 	var doc: GLTFDocument = GLTFDocument.new()
 	var state: GLTFState = GLTFState.new()
 	var err: Error = doc.append_from_scene(root, state)
 	if err == OK:
 		err = doc.write_to_filesystem(state, path)
 	root.free()
-	var note: String = "" if material == null else ". GLB files can't hold skin materials, so the skin has its plain colour. Save a Godot scene to keep it."
+	busy = false
 	say("Saved %s%s" % [path, note] if err == OK else "Couldn't export: %s" % error_string(err))
 
 
@@ -609,6 +623,16 @@ func _build_ui() -> void:
 	_name = LineEdit.new()
 	_name.text = "NewCharacter"
 	right.add_child(_name)
+	_glb_size = OptionButton.new()
+	_glb_size.size_flags_horizontal = SIZE_EXPAND_FILL
+	_glb_size.tooltip_text = "How wide to make the textures when a zombie or realistic skin is saved in a GLB.\nLarger is sharper, but makes a bigger file."
+	for size: int in MCCBake.SIZES:
+		_glb_size.add_item("%d pixels" % size, size)
+	_glb_size.select(1)
+	var wide: Label = Label.new()
+	wide.text = "GLB skin"
+	wide.custom_minimum_size.x = 100
+	right.add_child(_row([wide, _glb_size]))
 	right.add_child(_row([
 		_button("Godot scene", "Saves into res://characters", func() -> void:
 			DirAccess.make_dir_recursive_absolute("res://characters")
